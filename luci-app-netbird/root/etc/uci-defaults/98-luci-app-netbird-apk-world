@@ -23,7 +23,7 @@ _installer_pid=$PPID
 	names=$(sed -nE 's/^(luci-app-netbird|luci-i18n-netbird-[A-Za-z0-9_-]+)><.*/\1/p' /etc/apk/world 2>/dev/null)
 	[ -n "$names" ] || exit 0
 	# names 为多行包名,此处需要按空白拆分成多个参数
-	if out=$(apk add $names 2>&1); then
+	if out=$(apk --no-network add $names 2>&1); then
 		logger -t luci-app-netbird "apk world：已把本地文件安装的锁定约束改回按名约束：$(echo $names)"
 	else
 		logger -t luci-app-netbird "警告：apk world 锁定约束未能改回($(echo $names))：$(echo "$out" | tail -n 3)"

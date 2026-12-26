@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+
+import * as binary_fs from 'fs';
 //
 // Canonical runtime path: /usr/share/rpcd/ucode/netbird.uc
 // Repo canonical source:  root/usr/share/rpcd/ucode/netbird.uc
@@ -28,6 +30,7 @@ import { popen, access, open, unlink, lsdir, stat, mkdir } from 'fs';
 import * as uci from 'uci';
 
 const _LIB = getenv('NBLIB') || '/usr/share/rpcd/ucode/lib';
+const _NB_JOURNAL = '/usr/share/netbird/bin/.transaction';
 let _shell    = loadfile(_LIB + '/shell.uc')();
 let _paths    = loadfile(_LIB + '/paths.uc')();
 let _envelope = loadfile(_LIB + '/envelope.uc')();
@@ -65,6 +68,16 @@ function _safe(fn) {
 }
 
 // ============================================================================
+function _client_action(fn) {
+    return _safe(function(req) {
+        let probe = probe_running_via_ubus();
+        if (probe.error || probe.conflict ||
+            (probe.running && probe.name != _paths.service_name(_paths.selected_path())))
+            return err(CODE.CLI_ERROR, 'Cannot identify a single active NetBird service.');
+        return fn(req);
+    });
+}
+
 // _require_running — Task 2/3 公共态闸
 // ============================================================================
 // 先跑 probe_state()：非 running 直接构造 err 信封；
@@ -109,13 +122,23 @@ function _require_running() {
 const _INIT_ACTIONS = { enable: true, start: true, stop: true };
 
 function _run_init(action) {
+    if ((action == 'enable' || action == 'start') && binary_fs.lstat(_NB_JOURNAL))
+        return { code: 1, stderr: 'Resolve the interrupted NetBird switch before starting the service.' };
     // 白名单 assert（防 caller 注入恶意 action）
     if (!_INIT_ACTIONS[action])
         die(sprintf('_run_init: illegal action "%s" (not in whitelist enable/start/stop)', action));
 
     // 命令拼接：timeout 5 /etc/init.d/netbird <action>
     // 注：action 经白名单 assert 后是字面常量，命令字面安全；2>&1 合并便于截 stderr。
-    let base = '/etc/init.d/netbird ' + action + ' 2>&1';
+    let bin = resolve_netbird_bin();
+    if (!bin)
+        return { code: 1, stdout: '', stderr: 'Select a verified client first.' };
+    let probe = probe_running_via_ubus();
+    if (probe.error || probe.conflict || (probe.running && probe.name != _paths.service_name(bin)))
+        return { code: 1, stdout: '', stderr: 'Conflicting NetBird services.' };
+    if (probe.running && action == 'start')
+        return { code: 0, stdout: '', stderr: '' };
+    let base = 'env NB_ENABLE_MANAGED=1 /etc/init.d/' + _paths.service_name(bin) + ' ' + action + ' 2>&1';
     let cmd = _to(base);
 
     let fd = popen(cmd, 'r'); // shell-audit-ok: cmd 由 _INIT_ACTIONS 白名单 + 字面量拼接，action 经 die() 断言
@@ -318,6 +341,14 @@ function _mark_service_enabled() {
 // apk 包传 NB_STATE_DIR=/root/.config/netbird；有的固件两项都不传（daemon 用上游默认）。
 function _netbird_init_paths() {
     let r = { config: null, state_dir: null };
+    if (_paths.service_name(_paths.selected_path()) == 'netbird-managed') {
+        if (access('/etc/netbird/config.json', 'f') ||
+            (!access('/usr/bin/apk', 'x') && !access('/root/.config/netbird', 'f')))
+            r.config = '/etc/netbird/config.json';
+        else
+            r.state_dir = '/root/.config/netbird';
+        return r;
+    }
     let f = open('/etc/init.d/netbird', 'r');
     if (f) {
         let txt = f.read('all');
@@ -1399,7 +1430,8 @@ function _binop_lock_stale() {
         return false;
     let owner = _read_small_text(_NB_BINOP_LOCK + '/owner');
     if (length(owner) > 0)
-        return !_pid_runs(owner, 'ucode') && !_pid_runs(owner, 'rpcd');
+        return !_pid_runs(owner, 'ucode') && !_pid_runs(owner, 'rpcd') &&
+            !_pid_runs(owner, '/etc/init.d/netbird-settings');
     return time() - st.mtime > 600;
 }
 
@@ -1517,25 +1549,22 @@ function _dl_cmd(url, out, secs, progress_total, headers) {
 
 // _latest_version() → GitHub 最新稳定版 'X.Y.Z' | ''（网络失败/解析失败返 ''，不报错）。
 // 经 _dl_cmd 取 GitHub releases/latest 的 tag_name 去前导 v；下载器自带超时,无需 timeout applet。
-function _latest_version() {
-    let cmd = _dl_cmd('https://api.github.com/repos/netbirdio/netbird/releases/latest', '', 15);
-    let fd = popen(cmd, 'r'); // shell-audit-ok: URL 字面常量,_dl_cmd 内对其 shell_quote
-    if (fd == null)
-        return '';
+function _latest_release() {
+    let fd = popen(_dl_cmd('https://api.github.com/repos/netbirdio/netbird/releases/latest', '', 15), 'r');
+    if (!fd)
+        return null;
     let raw = fd.read('all') || '';
-    fd.close();
-    if (length(raw) == 0)
-        return '';
-    let tag = '';
+    if (fd.close() != 0)
+        return null;
     try {
-        let js = json(raw);
-        if (js != null && type(js.tag_name) == 'string')
-            tag = js.tag_name;
+        return json(raw);
     } catch (e) {
-        return '';  // 解析失败静默返空（不报错，前端按「未知」展示）
+        return null;
     }
-    // 去前导 v；只保留语义版本号形态，杜绝异常 tag 污染后续 URL 拼接
-    return _parse_version_output(tag);
+}
+
+function _latest_version() {
+    return _parse_version_output(_latest_release()?.tag_name || '');
 }
 
 // _semver_re — 版本号严格白名单（拼 URL/文件名前校验，杜绝注入）。
@@ -1622,19 +1651,12 @@ function _wait_daemon_gone() {
 }
 
 // ── 二进制来源管理(release/opkg 共存 + symlink 切换)─────────────────────────────
-// 设计:opkg 自带 /etc/init.d/netbird 硬编码 procd command /usr/bin/netbird,
-// 切换 daemon 实际跑哪个二进制只能动该路径 → 采 symlink:
-//   source=release → /usr/bin/netbird 为 symlink → _NB_REL_BIN(opkg 真二进制不被 release 覆盖)
-//   source=opkg    → /usr/bin/netbird 为 opkg 真二进制(切回时从保留副本 _NB_OPKG_BAK 复原;**绝不** reinstall)
-// OWRT25(apk)兼容:来源语义名仍叫 "opkg"(=「系统软件源」),底层 feed 查询/获取命令由
-// _pkg_mgr() 在 opkg(≤24.10)与 apk(≥25)间分流;安全红线:绝不 apk add/del/fix 切二进制(会连带删 init.d)。
-// release 存 _NB_REL_BIN(overlay 持久,但**不**随 sysupgrade 保留:数十 MB 会撑大内存中的刷机备份;
-// sysupgrade.conf 只保留 netbird_bin 配置)。刷机后配置来源仍是 release、二进制没了,首次连接由
-// _ensure_configured_binary 自动重新下载,失败则继续用软件源版本,版本页提示来源不一致。
+// Package binaries are read-only. Only managed files may be staged.
 const _NB_OPKG_BIN = '/usr/bin/netbird';        // opkg/daemon 规范路径(procd command 硬编码)
 const _NB_REL_DIR  = '/usr/share/netbird/bin';  // release 持久存储目录
 const _NB_REL_BIN  = '/usr/share/netbird/bin/netbird-release';
 const _NB_OPKG_BAK = '/usr/share/netbird/bin/netbird-opkg';   // adopt 保留的 opkg 真二进制副本(切回 opkg 用,免 feed)
+let _binary_space = loadfile(_LIB + '/binary_plan.uc')();
 
 // _file_version(path) → 该二进制文件自身版本 'X.Y.Z'|''(直接 `<path> version`,不走 daemon)。
 function _file_version(path) {
@@ -1643,7 +1665,7 @@ function _file_version(path) {
     let base = shell_quote(path) + ' version 2>/dev/null';
     let cmd = _to(base);
     let r = _popen_simple(cmd);
-    return _parse_version_output(r.out);
+    return r.code == 0 ? _parse_version_output(r.out) : '';
 }
 
 // _arch_emachine(arch) → 该 netbird arch 对应 ELF e_machine 值(校验下载包架构用)。
@@ -1860,31 +1882,15 @@ function _do_start_binary_update(req) {
     return ok({ started: true, pid: int(pid) });
 }
 
-// _active_binary_path() → /usr/bin/netbird 实际指向的二进制路径(symlink 则 readlink,否则自身)。
 function _active_binary_path() {
-    let r = _popen_simple('[ -L ' + shell_quote(_NB_OPKG_BIN) + ' ] && readlink ' +
-                          shell_quote(_NB_OPKG_BIN) + ' 2>/dev/null || echo ' + shell_quote(_NB_OPKG_BIN));
-    let t = trim(r.out);
-    return (length(t) > 0) ? t : _NB_OPKG_BIN;
+    return _paths.selected_path();
 }
 
-// _active_source() → 'release'|'opkg'|'custom':据 /usr/bin/netbird symlink 指向判定(三态)。
-//   symlink → netbird-release   ⟹ release
-//   symlink → netbird-v<ver>    ⟹ custom
-//   real file(非 symlink)/其它  ⟹ opkg
-// 用 shell test(避 ucode lstat API 版本差异)。
-function _active_source() {
-    let r = _popen_simple('[ -L ' + shell_quote(_NB_OPKG_BIN) + ' ] && readlink ' +
-                          shell_quote(_NB_OPKG_BIN) + ' 2>/dev/null || true');
-    let tgt = trim(r.out);
-    if (length(tgt) == 0)
-        return 'opkg';
-    if (tgt == _NB_REL_BIN)
-        return 'release';
-    let cpfx = _NB_REL_DIR + '/netbird-v';
-    if (length(tgt) > length(cpfx) && substr(tgt, 0, length(cpfx)) == cpfx)
-        return 'custom';
-    return 'opkg';
+function _active_source(path) {
+    path = path || resolve_netbird_bin();
+    if (!path) return '';
+    if (path == _NB_REL_BIN) return 'release';
+    return _paths.service_name(path) == 'netbird' ? 'opkg' : 'custom';
 }
 
 // _uci_binary(field, dflt) → 读 netbird_bin.binary.<field>(独立配置文件);缺省回 dflt。
@@ -2158,43 +2164,293 @@ function _sanitize_version(v) {
     return match(t, /^[0-9]+(\.[0-9]+)*$/) ? t : '';
 }
 
-// _list_custom_versions() → 已下载的自定义版本 [{version, path}](扫 netbird-v*;无则空数组)。
-function _list_custom_versions() {
-    let r = _popen_simple('ls -1 ' + shell_quote(_NB_REL_DIR) + '/netbird-v* 2>/dev/null || true');
-    let out = [];
-    for (let ln in split(trim(r.out), '\n')) {
-        ln = trim(ln);
-        if (length(ln) == 0)
+function _volume(path) {
+    while (path != '/' && stat(path) == null)
+        path = binary_fs.dirname(path);
+    let st = stat(path);
+    if (!st)
+        return null;
+    let physical = binary_fs.realpath(path) || path;
+    let filesystem = '', longest = 0;
+    for (let line in split(binary_fs.readfile('/proc/self/mountinfo') || '', '\n')) {
+        let fields = split(line, ' ');
+        let mount = fields[4] || '';
+        let sep = index(fields, '-');
+        if (sep < 0 || !(physical == mount || mount == '/' || index(physical, mount + '/') == 0))
             continue;
-        let parts = split(ln, '/');
-        let base = parts[length(parts) - 1];
-        let vm = match(base, /^netbird-v(.+)$/);
-        // 只列**可执行且能自报版本**的完整文件:下载/解压半途失败留下的残片不是「已下载版本」,
-        // 否则会以幽灵版本出现在列表、切换时却报 not downloaded(已知 bug)。
-        if (vm && access(ln, 'x') && length(_file_version(ln)) > 0)
-            push(out, { version: vm[1], path: ln });
+        if (length(mount) >= longest) {
+            longest = length(mount);
+            filesystem = fields[sep + 1];
+        }
     }
-    return out;
+    let mem = match(binary_fs.readfile('/proc/meminfo') || '', /(^|\n)MemAvailable:\s+([0-9]+)/);
+    let df = _popen_simple('df -k ' + shell_quote(path) + ' 2>/dev/null');
+    let lines = split(trim(df.out), '\n');
+    let fields = split(trim(lines[-1] || ''), /\s+/);
+    let free = fields[length(fields) - 3];
+    return {
+        id: sprintf('%d:%d', st.dev.major, st.dev.minor),
+        path, filesystem, available: df.code == 0 && match(free || '', /^[0-9]+$/) ? int(free) * 1024 : null,
+        memory: filesystem == 'tmpfs' || filesystem == 'ramfs' || !filesystem,
+        ram: mem ? int(mem[2]) * 1024 : null
+    };
 }
 
-// _overlay_free_kb() → _NB_REL_DIR 所在文件系统(overlay 持久存储)的可用空间 KB;取不到返 -1。
-//   解析 `df -k` 末行:列序 [Filesystem] 1K-blocks Used Available Use% Mounted —— Available = 倒数第三(NF-2)。
-//   按 NF-2 取兼容 BusyBox 长设备名换行(数据行 5 列)与不换行(6 列)两种排版。best-effort:解析失败返 -1
-//   → 调用方跳过预检(下载仍由 step 9 的 ENOSPC 兜底),绝不因 df 差异误拦。
-function _overlay_free_kb() {
-    let r = _popen_simple('df -k ' + shell_quote(_NB_REL_DIR) + ' 2>/dev/null');
-    if (length(trim(r.out)) == 0)
-        return -1;
-    let lines = split(trim(r.out), '\n');
-    let toks = [];
-    for (let t in split(lines[length(lines) - 1], /[ \t]+/))
-        if (length(t) > 0)
-            push(toks, t);
-    let n = length(toks);
-    if (n < 3)
-        return -1;
-    let avail = toks[n - 3];
-    return match(avail, /^[0-9]+$/) ? int(avail) : -1;
+function _same_inode(a, b) {
+    let x = a ? stat(a) : null, y = b ? stat(b) : null;
+    return !!(x && y && x.inode == y.inode && x.dev.major == y.dev.major && x.dev.minor == y.dev.minor);
+}
+
+function _local_daemon(probe) {
+    probe = probe || probe_running_via_ubus();
+    if (!probe || probe.error)
+        return '';
+    if (!probe.running)
+        return null;
+    let pid = 0;
+    for (let instance in probe.instances) {
+        if (instance?.running) {
+            if (pid || int(instance.pid || 0) <= 0)
+                return '';
+            pid = int(instance.pid);
+        }
+    }
+    return pid ? '/proc/' + pid + '/exe' : '';
+}
+
+function _package_owns(path) {
+    let manager = _pkg_mgr();
+    let result = _popen_simple((manager == 'apk' ? 'apk info -L netbird' : 'opkg files netbird') + ' 2>/dev/null');
+    return result.code == 0 && (index(split(result.out, '\n'), path) >= 0 ||
+                               index(split(result.out, '\n'), substr(path, 1)) >= 0);
+}
+
+function _safe_binary_path(path) {
+    let info = path ? binary_fs.lstat(path) : null;
+    return !!(info && info.type == 'file' && info.uid == 0 && !info.perm.group_write && !info.perm.other_write &&
+        access(path, 'x'));
+}
+
+function _valid_local_elf(path) {
+    if (!_safe_binary_path(path))
+        return false;
+    let machine = _native_emachine();
+    if (machine < 0)
+        machine = _arch_emachine(_detect_arch().arch);
+    return machine > 0 && _elf_machine(path) == machine && _elf_ident(path) == _native_elf_ident();
+}
+
+function _binary_digest(path, cache) {
+    if (cache && cache.digests[path] != null)
+        return cache.digests[path];
+    let result = _popen_simple('sha256sum ' + shell_quote(path) + ' 2>/dev/null');
+    let m = match(result.out, /^([a-fA-F0-9]{64})\s/);
+    let digest = result.code == 0 && m ? lc(m[1]) : '';
+    if (cache)
+        cache.digests[path] = digest;
+    return digest;
+}
+
+function _managed_target(path) {
+    return path == _NB_REL_BIN || path == _NB_OPKG_BAK ||
+        (binary_fs.dirname(path) == _NB_REL_DIR && !!match(binary_fs.basename(path), /^netbird-v[0-9]+(\.[0-9]+)+$/));
+}
+
+function _write_private(path, value) {
+    let fd = open(path, 'wx', 0600);
+    if (!fd)
+        return false;
+    let bytes = fd.write(value);
+    let closed = fd.close();
+    return bytes == length(value) && closed;
+}
+
+function _proof_path(path) {
+    return path == _NB_OPKG_BIN ? _NB_REL_DIR + '/package-current.sha256' : path + '.sha256';
+}
+
+function _proof(path) {
+    if (path != _NB_OPKG_BIN && !_managed_target(path))
+        return '';
+    let proof = _proof_path(path);
+    let file = binary_fs.lstat(proof);
+    if (!file || file.type != 'file' || file.uid != 0 || file.perm.group_write || file.perm.other_write)
+        return '';
+    let hash = _read_small_text(proof);
+    return match(hash, /^[a-f0-9]{64}$/) ? hash : '';
+}
+
+function _check_binary_trust(path, supplied, cache) {
+    if (!path || !_valid_local_elf(path))
+        return false;
+    if (path == '/rom' + _NB_OPKG_BIN)
+        return true;
+    if (supplied)
+        return _binary_digest(path, cache) == supplied;
+    let hash = _proof(path);
+    if (hash && _binary_digest(path, cache) == hash)
+        return true;
+    if (path != _NB_OPKG_BIN || !_package_owns(path))
+        return false;
+    let rom = '/rom' + path;
+    let original = _valid_local_elf(rom) ? _binary_digest(rom, cache) : '';
+    if (original && _binary_digest(path, cache) == original)
+        return true;
+    if (_pkg_mgr() == 'apk') {
+        let audit = _popen_simple('apk audit --system /usr/bin/ 2>/dev/null');
+        return audit.code == 0 && !match(audit.out, /(^|\n)[^\n]*usr\/bin\/netbird\s*(\n|$)/);
+    }
+    // opkg can report ownership even when a manual update overwrote the file.
+    let sums = binary_fs.readfile('/usr/lib/opkg/info/netbird.md5sums', 65536) || '';
+    let expected = match(sums, /(^|\n)([a-fA-F0-9]{32})[ 	]+(\.\/|\/)?usr\/bin\/netbird(\n|$)/);
+    if (!expected)
+        return false;
+    let actual = _popen_simple('md5sum ' + shell_quote(path) + ' 2>/dev/null');
+    return actual.code == 0 && lc(substr(actual.out, 0, 32)) == lc(expected[2]);
+}
+
+// Only read-only binary info shares a cache. Mutating operations recheck
+// the file under their existing lock. A supplied hash is a distinct proof.
+function _trusted_binary(path, supplied, cache) {
+    if (!cache || !path)
+        return _check_binary_trust(path, supplied, cache);
+    let key = sprintf('%J', [path, supplied || '']);
+    if (cache.trust[key] == null)
+        cache.trust[key] = _check_binary_trust(path, supplied, cache);
+    return cache.trust[key];
+}
+
+// The experimental Anapa package owned both the launcher and its link.
+// An identical link alone does not grant permission to manage its service.
+function _legacy_provider() {
+    if (binary_fs.readlink(_NB_OPKG_BIN) != _NB_REL_BIN)
+        return false;
+    let cmd = _pkg_mgr() == 'apk' ? 'apk info -L netbird-release-init' : 'opkg files netbird-release-init';
+    let files = _popen_simple(cmd + ' 2>/dev/null');
+    return files.code == 0 && !!match(files.out, /(^|\n)\/?usr\/bin\/netbird(\n|$)/) &&
+        !!match(files.out, /(^|\n)\/?etc\/init\.d\/netbird(\n|$)/);
+}
+
+function _binary_autostart(path) {
+    let links = lsdir('/etc/rc.d');
+    if (!links)
+        return null;
+    for (let name in links)
+        if (match(name, /^S[0-9][0-9]/) && substr(name, 3) == _paths.service_name(path || _paths.selected_path()))
+            return true;
+    return false;
+}
+
+function _compatible_binary_service(source) {
+    if (source != 'opkg')
+        return access('/etc/init.d/netbird-managed', 'x');
+    let path = '/etc/init.d/netbird';
+    let body = access(path, 'x') ? binary_fs.readfile(path, 8192) : null;
+    return !!(body && index(body, _NB_OPKG_BIN) >= 0);
+}
+
+// apk audit may omit protected /etc files. Match the installed manifest
+// before offering to invoke the package launcher during conflict recovery.
+function _stock_launcher_verified() {
+    let path = '/etc/init.d/netbird';
+    if (_pkg_mgr() != 'apk' || binary_fs.lstat(path)?.type != 'file' ||
+        !_compatible_binary_service('opkg'))
+        return false;
+    let manifest = _popen_simple('apk manifest netbird 2>/dev/null');
+    let m = match(manifest.out, /(^|\n)sha256(-160)?:([a-f0-9]+)\s+\/?etc\/init\.d\/netbird(\n|$)/);
+    return manifest.code == 0 && m && length(m[3]) == (m[2] ? 40 : 64) &&
+        substr(_binary_digest(path), 0, length(m[3])) == m[3];
+}
+
+function _binary_entry(cache) {
+    let node = binary_fs.lstat(_NB_OPKG_BIN), link = node?.type == 'link' ? binary_fs.readlink(_NB_OPKG_BIN) : null;
+    let target = _paths.selected_path();
+    if (target && _managed_target(target) && !_trusted_binary(target, null, cache))
+        target = null;
+    let probe = probe_running_via_ubus();
+    let process = _local_daemon(probe);
+    let owned_link = link == _NB_REL_BIN && _legacy_provider();
+    let legacy = owned_link && ((probe.running && probe.name == 'netbird') ||
+        (!probe.running && (!target || target == _NB_REL_BIN && _uci_binary('binary_source', '') != 'release')));
+    if (legacy)
+        target = _NB_OPKG_BIN;
+    let managed = owned_link || !node || (node.type == 'file' && _package_owns(_NB_OPKG_BIN));
+    let state = link && !owned_link ? (binary_fs.realpath(_NB_OPKG_BIN) ? 'unknown' : 'broken_link') :
+        !managed ? 'unknown' : target ? 'stopped' : 'missing';
+    if (process != null) {
+        if (!process || probe.conflict || probe.name != _paths.service_name(target) || !_same_inode(process, target)) {
+            managed = false;
+            state = 'conflict';
+        } else if (managed) {
+            state = 'running';
+        }
+    }
+    // External apk installations enable the stock service independently of LuCI.
+    // Require two known launchers and either a verified daemon or confirmed inactivity.
+    let repair = target == _NB_REL_BIN && _uci_binary('binary_source', '') == 'release' &&
+        node?.type == 'file' && !probe.error && !probe.conflict &&
+        (state == 'stopped' || state == 'running' || (probe.name == 'netbird' && _same_inode(process, _NB_OPKG_BIN))) &&
+        _binary_autostart(_NB_OPKG_BIN) && _binary_autostart(_NB_REL_BIN) &&
+        _package_owns(_NB_OPKG_BIN) && _package_owns('/etc/init.d/netbird') &&
+        _stock_launcher_verified() && _trusted_binary(_NB_OPKG_BIN, null, cache);
+    return { node, link, target, managed, process, state, legacy, owned_link, repair: !!repair };
+}
+
+function _feed_target(entry, cache) {
+    return !entry.link && _trusted_binary(_NB_OPKG_BIN, null, cache) ? _NB_OPKG_BIN : null;
+}
+
+// A file on OverlayFS may live in the lower layer even when stat reports the
+// overlay device. Only plain filesystems can promise a data-free hardlink.
+function _snapshot_plan(path, cache) {
+    let node = binary_fs.lstat(path);
+    if (!node || node.type == 'link')
+        return { method: 'link', bytes: 0 };
+    let volume = _volume(binary_fs.dirname(path));
+    let dev = sprintf('%d:%d', node.dev.major, node.dev.minor);
+    let linked = volume?.id == dev && match(volume.filesystem, /^(ext[234]|f2fs|ubifs|tmpfs|xfs|btrfs)$/);
+    return { method: linked ? 'link' : 'copy', bytes: linked ? 0 : node.size };
+}
+
+function _binary_plan(action, target, archive, bytes, rollback, reason, snapshot) {
+    let stages = [];
+    if (action == 'download' || action == 'replace') {
+        if (archive !== 0)
+            push(stages, { volume: _volume('/tmp'), bytes: archive });
+        push(stages, { volume: _volume(binary_fs.dirname(target)), bytes });
+    } else if (action == 'reuse') {
+        push(stages, { volume: _volume(_NB_REL_DIR), bytes: 4096 });
+    }
+    if (snapshot) {
+        push(stages, { volume: _volume(binary_fs.dirname(target)), bytes: snapshot });
+    }
+    return _binary_space.calculate(action, stages, rollback, reason);
+}
+
+function _source_plan(source, version, entry, supplied, cache) {
+    let path = source == 'release' ? _NB_REL_BIN :
+        source == 'custom' && version ? _custom_version_path(version) :
+        source == 'opkg' ? (!entry.link && supplied && entry.node?.type == 'file' && entry.managed ?
+            _NB_OPKG_BIN : _feed_target(entry, cache)) : null;
+    let repair = source == 'release' && entry.repair;
+    if (repair && entry.state == 'conflict')
+        entry = { ...entry, managed: true, target: _NB_OPKG_BIN };
+    let current = entry.target == path && path && _same_inode(entry.target, path) &&
+        (entry.process == null || _same_inode(entry.process, path));
+    let trusted = _trusted_binary(path, supplied, cache);
+    let previous_ok = entry.legacy ? (path == _NB_REL_BIN && trusted) : _trusted_binary(entry.target, null, cache);
+    let rollback = entry.process == null || (!!entry.process && previous_ok && _same_inode(entry.process, entry.target));
+    let why = entry.legacy && source != 'release' ? 'path_not_managed' :
+        !_compatible_binary_service(source) ? 'service_missing' :
+        !entry.managed ? 'path_not_managed' :
+        !path || !binary_fs.lstat(path) ? (source == 'opkg' ? 'package_reinstall' : 'download_required') :
+        !trusted ? 'unverified_binary' :
+        !current && (!rollback || (entry.node?.type == 'file' && !_trusted_binary(entry.target, null, cache))) ?
+            'rollback_unavailable' : null;
+    let action = current ? 'noop' : why == 'package_reinstall' || why == 'service_missing' ? 'package' : 'reuse';
+    let plan = _binary_plan(action, _NB_REL_BIN, 0, 0, rollback, why, 0);
+    plan.repair = repair;
+    return { plan, path, current, trusted, entry };
 }
 
 // _feed_lists_loaded() → 软件包列表是否已加载。opkg 的列表在 tmpfs(默认 /var/opkg-lists),重启后为空,
@@ -2215,90 +2471,23 @@ function _feed_lists_loaded() {
     return (ents != null && length(ents) > 0);
 }
 
-// _opkg_feed_has_netbird() → 系统软件源是否提供 netbird 包(本地缓存列表,不联网)。命令按 _pkg_mgr() 分流。
-function _opkg_feed_has_netbird() {
-    if (_pkg_mgr() == 'apk') {
-        // apk list netbird → "netbird-0.66.2-r1 x86_64 {feed} (lic)";匹配 netbird- 接数字(排除 netbird-ui 等)。
-        let r = _popen_simple('apk list netbird 2>/dev/null || true'); // shell-audit-ok: 纯字面常量
-        return !!match(r.out, /(^|\n)netbird-[0-9]/);
+// _list_custom_versions() → 已下载的自定义版本 [{version, path}](扫 netbird-v*;无则空数组)。
+function _list_custom_versions(cache) {
+    let r = _popen_simple('ls -1 ' + shell_quote(_NB_REL_DIR) + '/netbird-v* 2>/dev/null || true');
+    let out = [];
+    for (let ln in split(trim(r.out), '\n')) {
+        ln = trim(ln);
+        if (length(ln) == 0)
+            continue;
+        let parts = split(ln, '/');
+        let base = parts[length(parts) - 1];
+        let vm = match(base, /^netbird-v(.+)$/);
+        // 只列**可执行且能自报版本**的完整文件:下载/解压半途失败留下的残片不是「已下载版本」,
+        // 否则会以幽灵版本出现在列表、切换时却报 not downloaded(已知 bug)。
+        if (vm && _trusted_binary(ln, null, cache))
+            push(out, { version: vm[1], path: ln });
     }
-    let r = _popen_simple('opkg list netbird 2>/dev/null || true'); // shell-audit-ok: 纯字面常量
-    return !!match(r.out, /(^|\n)netbird\s+-\s+/);
-}
-
-// _fetch_opkg_binary() → **非破坏性**(绝不动包生命周期/init.d)从系统软件源获取 netbird 真二进制存到 _NB_OPKG_BAK。
-//   opkg(≤24.10):opkg download 仅下载 .ipk(不安装/不 remove/不碰 init.d)→ 解 ./data.tar.gz
-//     → 只解 ./usr/bin/netbird(绝不取 init.d 成员)。
-//   apk(≥25):apk fetch 下载 .apk(非破坏性,走可信索引)→ apk extract --allow-untrusted 解整棵树
-//     到子目录(.apk 非 BusyBox tar 可读;单包文件无系统可信签名,故 allow-untrusted),取 usr/bin/netbird。
-//   随后统一:ELF arch(本机原生基准)+ version 校验 → 截断式 cat 到副本。
-//   **绝不** opkg install/--force-reinstall、**绝不** apk add/del/fix——其 remove 阶段会删
-//   /etc/init.d/netbird(包生命周期操作会连带删 init.d,故绝不走)。返回 { ok:bool, err:string, version:string }。
-function _fetch_opkg_binary() {
-    let det = _detect_arch();
-    let arch = det.arch;
-    let mgr = _pkg_mgr();
-    let work = '/tmp/nb-opkg';
-    let extracted;
-    let cleanup = function() { _popen_simple('rm -rf ' + shell_quote(work) + ' 2>/dev/null'); };
-    cleanup();
-    _popen_simple('mkdir -p ' + shell_quote(work));
-
-    let dl;
-    if (mgr == 'apk') {
-        // apk fetch → .apk(名 netbird-<ver>-r<rel>.apk)→ apk extract 整棵树到 work/x → 取 usr/bin/netbird
-        extracted = work + '/x/usr/bin/netbird';
-        // 注:apk extract --destination 要求目标目录**预先存在**(不自建),故先 mkdir work/x。
-        dl = _popen_simple('cd ' + shell_quote(work) +
-            ' && apk fetch netbird 2>&1' +
-            ' && apkf=$(ls netbird-*.apk 2>/dev/null | head -1)' +
-            ' && [ -n "$apkf" ]' +
-            ' && mkdir -p ' + shell_quote(work + '/x') +
-            ' && apk extract --allow-untrusted --destination ' + shell_quote(work + '/x') + ' "$apkf" 2>&1');
-    } else {
-        // opkg download → .ipk(名 netbird_*.ipk)→ 解 ./data.tar.gz → 只解二进制成员
-        extracted = work + '/usr/bin/netbird';
-        dl = _popen_simple('cd ' + shell_quote(work) +
-            ' && opkg download netbird 2>&1' +
-            ' && ipk=$(ls netbird_*.ipk 2>/dev/null | head -1)' +
-            ' && [ -n "$ipk" ] && tar -xzf "$ipk" ./data.tar.gz 2>&1' +
-            ' && tar -xzf data.tar.gz ./usr/bin/netbird 2>&1');
-    }
-    if (dl.code != 0 || !access(extracted, 'f')) {
-        cleanup();
-        return { ok: false, err: sprintf('%s fetch/extract error: %s', mgr, substr(trim(dl.out), 0, 200)), version: '' };
-    }
-    _popen_simple('chmod +x ' + shell_quote(extracted) + ' 2>/dev/null');
-    // ELF arch 校验:以本机原生 ELF 为基准(feed 按本机架构分发,天然多架构);
-    // 读不到本机 ELF 时回落 netbird 4 架构表;非合法 ELF 一律拒。
-    let want_em = _native_emachine();
-    if (want_em < 0)
-        want_em = _arch_emachine(arch);
-    let got_em = _elf_machine(extracted);
-    if (got_em < 0 || (want_em > 0 && got_em != want_em)) {
-        cleanup();
-        return { ok: false, err: sprintf('feed binary arch mismatch (host e_machine=%d, package e_machine=%d)', want_em, got_em), version: '' };
-    }
-    let host_id = _native_elf_ident();
-    if (length(host_id) > 0 && _elf_ident(extracted) != host_id) {
-        cleanup();
-        return { ok: false, err: 'feed binary word size or byte order differs from this device', version: '' };
-    }
-    let cv = _file_version(extracted);
-    if (length(cv) == 0) {
-        cleanup();
-        return { ok: false, err: 'feed binary cannot run "version" (possibly corrupt)', version: '' };
-    }
-    // 截断式写副本(overlay 峰值 1×,避免双份撑爆 overlay)。整组 `{ …; } 2>&1` 收 stderr
-    // (同 step 9:`2>&1` 不能只绑末尾 chmod,否则 cat 写失败如 ENOSPC 的报错丢失 → 错误明细空白)。
-    let wr = _popen_simple('{ mkdir -p ' + shell_quote(_NB_REL_DIR) + ' && cat ' + shell_quote(extracted) +
-                           ' > ' + shell_quote(_NB_OPKG_BAK) + ' && chmod 0755 ' + shell_quote(_NB_OPKG_BAK) + ' ; } 2>&1');
-    cleanup();
-    if (wr.code != 0 || !access(_NB_OPKG_BAK, 'x'))
-        return { ok: false, err: 'could not save the feed copy: ' +
-                 (length(trim(wr.out)) > 0 ? substr(trim(wr.out), 0, 200)
-                                           : sprintf('write exited %d with no output (storage may be full)', wr.code)), version: '' };
-    return { ok: true, err: '', version: cv };
+    return out;
 }
 
 // _do_get_binary_info(req) — 二进制来源概览(纯读,任何态 ok:true)。
@@ -2308,50 +2497,102 @@ function _do_get_binary_info(req) {
     let check_remote = !!a.check_remote;
 
     let det = _detect_arch();
+    let latest = '', archive_bytes = null, opkg_upgradable = '';
+    if (check_remote) {
+        let release = _latest_release();
+        latest = _parse_version_output(release?.tag_name || '');
+        let name = 'netbird_' + latest + '_linux_' + det.arch + '.tar.gz';
+        for (let asset in release?.assets || []) {
+            if (asset.name == name && int(asset.size) > 0) {
+                archive_bytes = int(asset.size);
+                break;
+            }
+        }
+        opkg_upgradable = _opkg_upgradable_netbird();
+    }
+    // Start the local inspection after network queries finish.
+    let cache = { trust: {}, digests: {} };
     let opkg = get_opkg_versions();
-    let active = _active_source();
-    let active_bin = _active_binary_path();
+    let entry = _binary_entry(cache);
+    let active = entry.legacy ? '' : entry.managed && entry.target ? _active_source(entry.target) : '';
+    let active_bin = entry.target;
 
-    let rel_installed = access(_NB_REL_BIN, 'x');
+    let rel_installed = _trusted_binary(_NB_REL_BIN, null, cache);
     let rel_version = rel_installed ? _file_version(_NB_REL_BIN) : '';
-    let running = _running_version(_NB_OPKG_BIN);
+    let running = (entry.process != null && _same_inode(entry.process, entry.target) && _trusted_binary(entry.target, null, cache)) ?
+        _running_version(entry.target) : '';
 
     // 自定义已下载版本列表(标记 active 版本)
     let custom_out = [];
     let active_custom_version = '';
-    for (let cv in _list_custom_versions()) {
+    for (let cv in _list_custom_versions(cache)) {
         let is_act = (active == 'custom' && active_bin == cv.path);
         if (is_act)
             active_custom_version = cv.version;
         push(custom_out, { version: cv.version, path: cv.path, active: is_act });
     }
 
-    let opkg_copy = access(_NB_OPKG_BAK, 'x');
+    let opkg_copy = _trusted_binary(_NB_OPKG_BAK, null, cache);
 
-    let latest = '';
-    let opkg_upgradable = '';
-    if (check_remote) {
-        latest = _latest_version();
-        opkg_upgradable = _opkg_upgradable_netbird();
-    }
     let update_available = (length(latest) > 0 && latest != rel_version);
+    let installed = binary_fs.lstat(_NB_REL_BIN) != null;
+
+    let rollback = entry.process == null || (!!entry.process && _trusted_binary(entry.target, null, cache));
+    let blocked = !entry.managed ? 'path_not_managed' : null;
+    let snapshot = _snapshot_plan(_NB_REL_BIN, cache).bytes;
+    let download = _binary_plan(installed ? 'replace' : 'download', _NB_REL_BIN, archive_bytes, null,
+        rollback, blocked, snapshot);
+    let local_size = rel_installed ? _file_size_bytes(_NB_REL_BIN) :
+        _trusted_binary(entry.target, null, cache) ? _file_size_bytes(entry.target) : null;
+    download.archive_bytes = archive_bytes;
+    download.binary_estimate = local_size > 0 ? local_size : null;
+    if (download.archive_bytes != null && download.binary_estimate != null) {
+        let estimate = _binary_plan(download.action, _NB_REL_BIN, archive_bytes, local_size,
+            rollback, blocked, snapshot);
+        for (let device in download.volumes)
+            download.volumes[device].estimated_peak = estimate.volumes[device]?.peak;
+    }
+    let checksum = match(a.checksum || '', /^[a-fA-F0-9]{64}$/) ? lc(a.checksum) : '';
+    let custom_download = _binary_plan('download', _NB_REL_BIN, null, null, rollback, blocked);
+    custom_download.archive_bytes = null;
+    custom_download.binary_estimate = null;
 
     return ok({
+        plans: {
+            release: _source_plan('release', null, entry,
+                !a.checksum_source || a.checksum_source == 'release' ? checksum : '', cache).plan,
+            opkg: _source_plan('opkg', null, entry, a.checksum_source == 'opkg' ? checksum : '', cache).plan,
+            custom: a.version ? _source_plan('custom', _sanitize_version(a.version), entry, null, cache).plan : null,
+            download,
+            custom_download
+        },
+        binary_path: {
+            state: entry.legacy ? 'legacy' : entry.state,
+            iface_backend: probe_iface_backend(),
+            service: entry.target ? _paths.service_name(entry.target) : null,
+            owner: entry.owned_link ? 'netbird-release-init' : _package_owns(_NB_OPKG_BIN) ? 'netbird' : null,
+            integrity: _trusted_binary(entry.target, null, cache) ? 'verified' :
+                entry.target == _NB_OPKG_BIN && entry.managed ? 'owned_unverified' : 'unverified',
+            target: entry.target, rom: _trusted_binary('/rom' + _NB_OPKG_BIN, null, cache),
+            running: entry.process ? binary_fs.readlink(entry.process) : null,
+            running_matches: _same_inode(entry.process, entry.target)
+        },
         arch:              det.arch,
         uname_m:           det.uname_m,
         active_source:     active,
-        configured_source: _uci_binary('binary_source', 'release'),
+        configured_source: _uci_binary('binary_source', ''),
         running_version:   running,
         release: {
             installed: rel_installed,
+            needs_verification: !!binary_fs.lstat(_NB_REL_BIN) && !rel_installed,
             version:   rel_version,
             path:      _NB_REL_BIN,
         },
         opkg: {
             version: opkg.netbird || '',
             path:    _NB_OPKG_BIN,
-            // 能否切到 opkg:有副本 / 当前已是 opkg / feed 提供(可 opkg download 自动获取,V4)。
-            binary_available: (opkg_copy || active == 'opkg' || _opkg_feed_has_netbird()),
+            binary_available: !!_feed_target(entry, cache),
+            needs_verification: entry.managed && entry.node?.type == 'file' && !_trusted_binary(_NB_OPKG_BIN, null, cache),
             copy_preserved:   opkg_copy,
             lists_loaded:     _feed_lists_loaded(),
         },
@@ -2365,7 +2606,7 @@ function _do_get_binary_info(req) {
         // 下载器不能带请求头时官方版下载会直接失败(见 _update_binary_locked),版本页据此提前提示装 curl。
         official_needs_curl: _official_needs_curl(),
         update_available: update_available,
-        release_url:      _uci_binary('release_url', ''),
+        release_url:      '',
         luci_app_version: opkg.luci_app_netbird || '',
     });
 }
@@ -2391,35 +2632,385 @@ function _binop_lock() {
 function _binop_unlock() {
     _popen_simple('rm -rf ' + shell_quote(_NB_BINOP_LOCK) + ' 2>/dev/null');
 }
-// _sweep_binary_junk() — 清理历次二进制操作残留,防止累积撑爆存储(尤其 overlay)。
-//   由 _binop_guard 在每次操作前调用(已持锁,无并发,安全)。删:
-//     · /tmp/nb-update* /tmp/nb-opkg —— 下载/feed-fetch 工作目录(正常 cleanup 已删,这里兜底历史残留)
-//     · _NB_REL_DIR 下**非可执行或不能自报版本**的 netbird-v* —— 下载/解压半途失败的残片(非有效版本)
-//   绝不删:netbird-release / netbird-opkg / 当前 active custom / 能自报版本的 netbird-v*(用户数据)。
+// Remove only private download directories left by an interrupted worker.
 function _sweep_binary_junk() {
-    _popen_simple('rm -rf /tmp/nb-update* /tmp/nb-opkg 2>/dev/null'); // shell-audit-ok: 纯字面常量
-    let active_bin = _active_binary_path();
-    let r = _popen_simple('ls -1 ' + shell_quote(_NB_REL_DIR) + '/netbird-v* 2>/dev/null || true');
-    for (let ln in split(trim(r.out), '\n')) {
-        ln = trim(ln);
-        if (length(ln) == 0 || ln == active_bin)
-            continue;
-        if (!access(ln, 'x') || length(_file_version(ln)) == 0)
-            _popen_simple('rm -f ' + shell_quote(ln) + ' 2>/dev/null');
+    for (let dir in ['/tmp', _NB_REL_DIR]) {
+        for (let name in lsdir(dir) || []) {
+            let pattern = dir == '/tmp' ? /^nb-update\.[a-zA-Z0-9]{6}$/ : /^\.netbird-stage\.[a-zA-Z0-9]{6}$/;
+            if (!match(name, pattern))
+                continue;
+            let path = dir + '/' + name;
+            let node = binary_fs.lstat(path);
+            if (node?.type == 'directory' && node.uid == 0 && (dir == '/tmp' || binary_fs.lstat(path + '/.managed')))
+                _popen_simple('rm -rf ' + shell_quote(path));
+        }
     }
 }
+
+function _binary_dir(path) {
+    let dir = binary_fs.dirname(path);
+    let r = _popen_simple('mkdir -p ' + shell_quote(dir) + ' && mktemp -d ' +
+        shell_quote(dir + '/.netbird-stage.XXXXXX') + ' 2>/dev/null');
+    let work = trim(r.out);
+    if (r.code != 0 || binary_fs.dirname(work) != dir || !match(binary_fs.basename(work), /^\.netbird-stage\.[a-zA-Z0-9]{6}$/))
+        return null;
+    if (!_write_private(work + '/.managed', 'netbird\n')) {
+        _popen_simple('rmdir ' + shell_quote(work) + ' 2>/dev/null');
+        return null;
+    }
+    return work;
+}
+
+function _remove_stage(work) {
+    if (work)
+        _popen_simple('rm -rf ' + shell_quote(work) + ' 2>/dev/null');
+}
+
+function _management(bin) {
+    let state = fetch_status_json(bin);
+    if (state.ok && type(state.data?.management?.connected) == 'bool')
+        return state.data.management.connected;
+    let r = _popen_simple(_to(shell_quote(bin) + ' status 2>/dev/null', 3));
+    if (r.code != 0)
+        return null;
+    let m = match(r.out, /(^|\n)Management:\s+(Connected|Disconnected)\b/);
+    return m ? m[2] == 'Connected' : null;
+}
+
+function _service(verb, path) {
+    let name = _paths.service_name(path || _paths.selected_path());
+    if (verb == 'start' && path && name == 'netbird-managed')
+        verb += ' transaction ' + shell_quote(path);
+    let r = _popen_simple(_to('env NB_ENABLE_MANAGED=1 /etc/init.d/' + name + ' ' + verb + ' >/dev/null 2>&1', 8));
+    return r.code == 0;
+}
+
+function _binary_stopped() {
+    for (let i = 0; i < 8; i++) {
+        if (_local_daemon() == null)
+            return true;
+        system('sleep 1');
+    }
+    return _local_daemon() == null;
+}
+
+function _binary_started(path, version, management, disconnect) {
+    if (!_service('start', path))
+        return false;
+    for (let i = 0; i < 10; i++) {
+        if (_same_inode(_local_daemon(), path)) {
+            if (disconnect && _management(path) != null) {
+                if (_popen_simple(_to(shell_quote(path) + ' down >/dev/null 2>&1', 5)).code != 0)
+                    return false;
+                disconnect = false;
+            }
+            let state = fetch_status_json(path);
+            let daemon_version = state.ok ? state.data?.daemonVersion : null;
+            let resolved = binary_fs.realpath(path);
+            if (!daemon_version && resolved && _same_inode(_local_daemon(), resolved))
+                daemon_version = _file_version(resolved);
+            if (version && !disconnect && daemon_version == version && _management(path) === management)
+                return true;
+        }
+        system('sleep 1');
+    }
+    return false;
+}
+
+function _save_source(source, version) {
+    let c = uci.cursor();
+    if (c.get('netbird_bin', 'binary') == null)
+        c.set('netbird_bin', 'binary', 'netbird_bin');
+    let changed = source == 'custom' && version != c.get('netbird_bin', 'binary', 'custom_version');
+    if (changed && !c.set('netbird_bin', 'binary', 'custom_version', version))
+        return false;
+    if (!changed && c.get('netbird_bin', 'binary', 'binary_source') == source)
+        return true;
+    if (source != 'custom' && c.get('netbird_bin', 'binary', 'custom_version') != null)
+        c.delete('netbird_bin', 'binary', 'custom_version');
+    if (source == null)
+        c.delete('netbird_bin', 'binary', 'binary_source');
+    else if (!c.set('netbird_bin', 'binary', 'binary_source', source))
+        return false;
+    return _uci_commit(c, 'netbird_bin');
+}
+
+// rcS snapshots the startup queue before recovery recreates missing links.
+// Keep the journal until procd reports the expected executable.
+function _resume_on_boot(journal, path, enabled) {
+    if (getenv('NB_RECOVER_BINARY_ON_BOOT') != '1' || !enabled ||
+        !journal.restart || journal.disconnect)
+        return true;
+    let c = uci.cursor();
+    let desired = c.get('netbird', 'runtime', 'desired_connected');
+    if (desired == '0' || (desired != '1' && journal.management === false) ||
+        c.get('netbird', 'settings', 'service_enabled') == '0')
+        return true;
+    if (!path || (!journal.legacy && _paths.selected_path() != path))
+        return false;
+    if (journal.legacy ? !(_legacy_provider() && _trusted_binary(_NB_REL_BIN)) : !_trusted_binary(path))
+        return false;
+    let name = _paths.service_name(path);
+    if (name == 'netbird-managed' && _binary_autostart(_NB_OPKG_BIN) !== false)
+        return false;
+    for (let i = 0; i < 6; i++) {
+        let probe = probe_running_via_ubus();
+        let process = _local_daemon(probe);
+        if (process != null)
+            return probe.name == name && _same_inode(process, path);
+        if (i == 0 && !_service('start', path))
+            return false;
+        system('sleep 1');
+    }
+    return false;
+}
+
+function _finish_binary(journal) {
+    // Persist the completed state before allowing the package's independent
+    // boot script to launch this path. An interrupted finish can be replayed.
+    let marker = journal.work + '/finished';
+    if (!binary_fs.lstat(marker) && !_write_private(marker, 'finished\n'))
+        return false;
+    if (journal.autostart && (system('sync') != 0 ||
+        (!_binary_autostart() && (!_service('enable') || _binary_autostart() !== true))))
+        return false;
+    return _resume_on_boot(journal, journal.target, journal.autostart) && unlink(_NB_JOURNAL);
+}
+
+function _rollback_binary(journal) {
+    let old = journal.work + '/previous';
+    let has_moved = !binary_fs.lstat(journal.work + '/candidate');
+    if (has_moved && journal.restart && _local_daemon() != null &&
+        (!_service('stop') || !_binary_stopped()))
+        return false;
+    if (has_moved) {
+        // Keep the rollback inode until path, provenance and daemon are restored.
+        let restore = journal.work + '/restore';
+        unlink(restore);
+        if (journal.previous) {
+            let node = binary_fs.lstat(old);
+            if (node?.type == 'link') {
+                if (!binary_fs.symlink(binary_fs.readlink(old), restore) || !binary_fs.rename(restore, journal.target))
+                    return false;
+            } else if (node?.type == 'file') {
+                if (!binary_fs.rename(old, journal.target))
+                    return false;
+            } else if (!journal.old_hash || _binary_digest(journal.target) != journal.old_hash) {
+                return false;
+            }
+        } else if (binary_fs.lstat(journal.target) && !unlink(journal.target)) {
+            return false;
+        }
+        if (journal.proof) {
+            let path = journal.target + '.sha256';
+            if (!_write_private(restore, journal.proof + '\n') || !binary_fs.rename(restore, path))
+                return false;
+        } else if (journal.installs && binary_fs.lstat(journal.target + '.sha256') &&
+            !unlink(journal.target + '.sha256')) {
+            return false;
+        }
+    }
+    if (journal.restart && getenv('NB_RECOVER_BINARY_ON_BOOT') != '1') {
+        if (!_trusted_binary(journal.target))
+            return false;
+        if (_local_daemon() == null &&
+            !_binary_started(journal.target, journal.version, journal.management, journal.disconnect))
+            return false;
+        if (!_same_inode(_local_daemon(), journal.target) || _management(journal.target) !== journal.management)
+            return false;
+    }
+    return _finish_binary(journal);
+}
+
+function _set_enabled(path, enabled) {
+    if (_binary_autostart(path) === enabled)
+        return true;
+    return _service(enabled ? 'enable' : 'disable', path) && _binary_autostart(path) === enabled;
+}
+
+function _restore_provider(j) {
+    let process = _local_daemon();
+    if (process != null && (!_same_inode(process, j.old) ||
+        (j.legacy && probe_running_via_ubus().name == 'netbird-managed'))) {
+        if (!_same_inode(process, j.next) || !_service('stop', j.next) || !_binary_stopped())
+            return false;
+    }
+    if (!_save_source(j.source, j.custom))
+        return false;
+    if (j.restart && _local_daemon() == null && getenv('NB_RECOVER_BINARY_ON_BOOT') != '1' &&
+        (!(j.legacy ? _legacy_provider() && _trusted_binary(_NB_REL_BIN) : _trusted_binary(j.old)) ||
+         !_binary_started(j.old, j.version, j.management, j.disconnect)))
+        return false;
+    if (j.restart && getenv('NB_RECOVER_BINARY_ON_BOOT') != '1' &&
+        (!_same_inode(_local_daemon(), j.old) || _management(j.old) !== j.management))
+        return false;
+    if (!_set_enabled(_NB_OPKG_BIN, j.stock) || !_set_enabled(_NB_REL_BIN, j.managed))
+        return false;
+    let enabled = _paths.service_name(j.old) == 'netbird' ? j.stock : j.managed;
+    return _resume_on_boot(j, j.old, enabled) && unlink(_NB_JOURNAL);
+}
+
+function _switch_provider(entry, path, source, version, selected) {
+    let restart = entry.process != null;
+    let old = entry.target;
+    if (access('/etc/netbird/config.json', 'f') && access('/root/.config/netbird/default.json', 'f'))
+        return err(CODE.INSTALL_FAILED, 'Multiple NetBird profiles found. Verify the state directory first.');
+    let stock = _binary_autostart(_NB_OPKG_BIN);
+    let managed = _binary_autostart(_NB_REL_BIN);
+    let desired = uci.cursor().get('netbird', 'runtime', 'desired_connected');
+    let management = restart && _trusted_binary(entry.legacy ? _NB_REL_BIN : old) ? _management(old) : null;
+    let previous = restart && management != null ? _file_version(old) : '';
+    if (stock == null || managed == null || (restart && (!previous || (desired == '0' && management))))
+        return err(CODE.INSTALL_FAILED, 'Cannot verify the previous service state.');
+    let j = {
+        provider: true, legacy: entry.legacy, old, next: path, stock, managed, restart, management,
+        disconnect: desired == '0', version: previous,
+        source: _uci_binary('binary_source', null), custom: _uci_binary('custom_version', null)
+    };
+    if (_popen_simple('mkdir -p ' + shell_quote(_NB_REL_DIR)).code != 0 ||
+        !_write_private(_NB_JOURNAL + '.new', sprintf('%J', j)) ||
+        !binary_fs.rename(_NB_JOURNAL + '.new', _NB_JOURNAL))
+        return err(CODE.INSTALL_FAILED, 'Could not save provider rollback information.');
+    try {
+        if (system('sync') != 0 || !_set_enabled(_NB_OPKG_BIN, false) ||
+            !_set_enabled(_NB_REL_BIN, false) || system('sync') != 0)
+            die('Could not suspend autostart.');
+        if (restart && (!_service('stop', old) || !_binary_stopped()))
+            die('Could not stop the previous service.');
+        if (_local_daemon() != null || (restart && !_binary_started(path, selected, management, j.disconnect)))
+            die('Could not verify the selected service.');
+        let enabled = old && _paths.service_name(old) == 'netbird' ? stock : managed;
+        if (!_save_source(source, version) || !_set_enabled(path, !!enabled) || system('sync') != 0 ||
+            !unlink(_NB_JOURNAL))
+            die('Could not commit the provider change.');
+    } catch (e) {
+        let restored = _restore_provider(j);
+        return err(CODE.INSTALL_FAILED, restored ? 'Provider switch failed. Previous settings restored.' :
+            'Provider recovery pending. Check the router over LAN.');
+    }
+    return ok({ source, active_source: source, running_version: restart ? selected : '' });
+}
+
+function _recover_binary() {
+    let file = binary_fs.lstat(_NB_JOURNAL);
+    if (!file) {
+        let pending = binary_fs.lstat(_NB_JOURNAL + '.new');
+        if (pending && pending.type == 'file' && pending.uid == 0 &&
+            !pending.perm.group_write && !pending.perm.other_write)
+            unlink(_NB_JOURNAL + '.new');
+        return true;
+    }
+    if (file.type != 'file' || file.uid != 0 || file.perm.group_write || file.perm.other_write)
+        return false;
+    try {
+        let journal = json(binary_fs.readfile(_NB_JOURNAL, 4096) || '');
+        if (journal.provider) {
+            for (let path in [journal.old, journal.next])
+                if (path != null && path != _NB_OPKG_BIN && path != '/usr/sbin/netbird' && !_managed_target(path))
+                    return false;
+            return _restore_provider(journal);
+        }
+        if (!_managed_target(journal.target) ||
+            binary_fs.dirname(journal.work) != binary_fs.dirname(journal.target) ||
+            !match(binary_fs.basename(journal.work), /^\.netbird-stage\.[a-zA-Z0-9]{6}$/) ||
+            !binary_fs.lstat(journal.work + '/.managed'))
+            return false;
+        let finished = binary_fs.lstat(journal.work + '/finished') != null;
+        if (!(finished ? _finish_binary(journal) : _rollback_binary(journal)))
+            return false;
+        _remove_stage(journal.work);
+        return true;
+    } catch (e) {
+        return false;
+    }
+}
+
+function _commit_binary(work, target, version, entry, digest) {
+    if (!_managed_target(target) || target == _NB_OPKG_BAK || !entry.managed)
+        return err(CODE.INSTALL_FAILED, 'Unsafe destination or ambiguous service.');
+    let previous = binary_fs.lstat(target);
+    if (previous && !_trusted_binary(target))
+        return err(CODE.INSTALL_FAILED, 'Verify the existing client before replacing it.');
+    let restart = entry.process != null &&
+        (_same_inode(entry.process, target) || entry.target == target);
+    let management = restart && _trusted_binary(entry.target) && _same_inode(entry.process, entry.target) ?
+        _management(entry.target) : null;
+    let desired = uci.cursor().get('netbird', 'runtime', 'desired_connected');
+    if (restart && (management == null || (desired == '0' && management)))
+        return err(CODE.INSTALL_FAILED, 'The running binary or connection state could not be verified. No changes were made.');
+    let startup_path = entry.target == target || _same_inode(entry.target, target);
+    let autostart = startup_path ? _binary_autostart() : false;
+    if (autostart == null)
+        return err(CODE.INSTALL_FAILED, 'Could not determine whether NetBird starts on boot.');
+    let old_version = restart ? _file_version(entry.target) : '';
+    if (restart && !old_version)
+        return err(CODE.INSTALL_FAILED, 'Could not determine the previous NetBird version.');
+    let backup = _snapshot_plan(target);
+    if (backup.bytes > 0 &&
+        _binary_space.calculate('rollback', [{ volume: _volume(binary_fs.dirname(target)), bytes: backup.bytes }],
+            true, null).status != 'ready')
+        return err(CODE.INSUFFICIENT_SPACE, 'Not enough space to preserve the previous binary for rollback.');
+    let snapshot = work + '/previous';
+    let old_hash = previous?.type == 'file' && backup.method != 'rom' ? _binary_digest(target) : '';
+    if (previous?.type == 'file' && backup.method != 'rom' && !old_hash)
+        return err(CODE.INSTALL_FAILED, 'Could not verify the rollback snapshot.');
+    if (previous) {
+        let link = backup.rom || (previous.type == 'link' ? binary_fs.readlink(target) : null);
+        let prepared = link ? binary_fs.symlink(link, snapshot) :
+            previous.type == 'file' && _popen_simple((backup.method == 'copy' ? 'cp -p ' : 'ln ') +
+                shell_quote(target) + ' ' + shell_quote(snapshot)).code == 0 && _binary_digest(snapshot) == old_hash;
+        if (!prepared)
+            return err(CODE.INSTALL_FAILED, 'A rollback snapshot could not be prepared. No changes were made.');
+    }
+    let journal = {
+        work, target, previous: !!previous, old_hash, restart, management, autostart, disconnect: desired == '0',
+        version: old_version, proof: digest ? _proof(target) : '', installs: !!digest
+    };
+    // Record rollback before stopping the service. Commit the selected source after verification.
+    if (_popen_simple('mkdir -p ' + shell_quote(_NB_REL_DIR)).code != 0 ||
+        !_write_private(_NB_JOURNAL + '.new', sprintf('%J', journal)) ||
+        !binary_fs.rename(_NB_JOURNAL + '.new', _NB_JOURNAL))
+        return err(CODE.INSTALL_FAILED, 'Could not save binary rollback information.');
+    try {
+        if (autostart && (!_service('disable') || _binary_autostart() !== false || system('sync') != 0))
+            die('Could not prevent NetBird from starting during recovery.');
+        if (restart && (!_service('stop') || !_binary_stopped()))
+            die('The NetBird service did not stop.');
+        if (!binary_fs.rename(work + '/candidate', target))
+            die('Could not switch the binary atomically.');
+        if (digest && (!_write_private(work + '/proof', digest + '\n') ||
+            !binary_fs.rename(work + '/proof', target + '.sha256')))
+            die('Could not save binary verification information.');
+        if (restart && !_binary_started(target, version, management, journal.disconnect))
+            die('The new NetBird process did not restore its previous connection state.');
+        if (!_finish_binary(journal))
+            return err(CODE.INSTALL_FAILED, 'The binary was verified but autostart recovery is pending.');
+        return ok({});
+    } catch (e) {
+        let restored = _rollback_binary(journal);
+        return err(CODE.INSTALL_FAILED, (type(e) == 'string' ? e : 'Binary transaction failed.') +
+            (restored ? ' The previous state was restored.' : ' Recovery is pending. Check the router over LAN.'));
+    }
+}
+
 // _binop_guard(fn, req) — 取锁 → 清理历史残留 → 执行 fn → 释放锁(成功/异常路径都释放)。取不到锁返回忙错误。
 function _binop_guard(fn, req) {
     if (!_binop_lock())
         return err(CODE.INSTALL_FAILED, 'Another binary operation is in progress; please wait and try again.');
     try {
+        if (!_recover_binary()) {
+            _binop_unlock();
+            return err(CODE.INSTALL_FAILED, 'An interrupted binary operation could not be rolled back. Check the router over LAN.');
+        }
         _sweep_binary_junk();
         let r = fn(req);
-        _sweep_binary_junk();
+        if (!binary_fs.lstat(_NB_JOURNAL))
+            _sweep_binary_junk();
         _binop_unlock();
         return r;
     } catch (e) {
-        _sweep_binary_junk();
+        if (!binary_fs.lstat(_NB_JOURNAL))
+            _sweep_binary_junk();
         _binop_unlock();
         return err(CODE.INTERNAL_ERROR, (e != null && e.message != null) ? e.message : `${e}`);
     }
@@ -2428,20 +3019,8 @@ function _binop_guard(fn, req) {
 // _update_binary_locked(req) — 下载官方/镜像 release 二进制,校验后装到 _NB_REL_BIN。
 // 经 _do_update_binary 包一层 _binop_guard 互斥调用(见上)。
 // args.url 非空=自定义镜像 URL(网络加速);空=GitHub releases/latest。
-// **绝不**直接写 /usr/bin/netbird——只写 _NB_REL_BIN(release 存储位);是否生效由 set_binary_source
-// 经 symlink 决定。决策树(失败忠实传播,尽量不让 box 处于无 netbird 可用态):
-//   1. arch 解析过白名单 → arch_mismatch
-//   2. 解析下载 URL+文件名:custom 用 args.url(校验 http/https);否则 GitHub latest 拼 URL
-//      (官方来源而下载器不能带请求头 → download_failed,提示装 curl,不发任何请求)
-//   3. 下载 tarball 到 /tmp → download_failed
-//   4. sha256 校验(有版本号则去 GitHub 抓对应 checksums;官方路径取不到或无对应条目也中止;
-//      custom 镜像同版本亦可校验,无则跳过记 note)→ checksum_mismatch
-//   5. 解压取 netbird 成员 → install_failed
-//   6. **ELF 头校验 arch 匹配**(防坏包/错架构替换崩服务)→ arch_mismatch(绝不安装)
-//   7. 解压件能执行 `version` → install_failed
-//   8. 备份当前 _NB_REL_BIN → /tmp;若 active==release 须先 stop daemon(_NB_REL_BIN 正被执行,避 ETXTBSY)
-//   9. 截断式写入 _NB_REL_BIN(cat>,overlay 峰值 ~1×,避免双份撑爆 overlay)→ chmod +x;验证;失败还原备份
-//  10. active==release 则 start daemon 跑新版;清 work
+// Stage verified downloads next to the managed destination. Provider
+// selection is a separate transaction and never writes the package path.
 function _update_binary_locked(req) {
     let a = (req != null && req.args != null) ? req.args : (req || {});
     let custom_url = (type(a.url) == 'string') ? trim(a.url) : '';
@@ -2463,17 +3042,12 @@ function _update_binary_locked(req) {
     if (!is_custom && (length(arch) == 0 || !match(arch, _ARCH_RE)))
         return fail_pre(CODE.ARCH_MISMATCH, sprintf('No official auto-download for architecture %s (only amd64/arm64/386/armv6). Use the system package feed, or a custom URL pointing to a binary for your architecture.', det.uname_m || '?'));
 
-    // step 1b — 下载前 overlay 空间预检(早失败,免白下载 + 给可操作错误,避免 overlay 被 ~40MB 二进制塞爆)。
-    //   仅对「会新增文件」的下载拦:custom 视为新版本;release 仅当 netbird-release 尚不存在(首次)。
-    //   re-update(target 已存在)走截断式写不额外占空间,不拦。netbird 二进制约 40MB,留余量取 48MB。
-    //   best-effort:df 取不到(返 -1)则跳过,仍由 step 9 的 ENOSPC 兜底——绝不因 df 差异误拦正常下载。
-    let writes_new = is_custom || !access(_NB_REL_BIN, 'f');
-    if (writes_new) {
-        let free_kb = _overlay_free_kb();
-        // message 只放诊断明细(前端按 code=insufficient_space 给本地化「删旧版本」可操作文案)。
-        if (free_kb >= 0 && free_kb < 49152)
-            return fail_pre(CODE.INSUFFICIENT_SPACE, sprintf('%d MB free, ~48 MB needed', int(free_kb / 1024)));
-    }
+    let entry = _binary_entry();
+    if (!entry.managed || entry.legacy)
+        return fail_pre(CODE.INSTALL_FAILED, 'The NetBird command path is not managed by the package or this app.');
+    if (!is_custom && entry.target == _NB_REL_BIN && entry.process != null &&
+        (!_trusted_binary(entry.target) || !_same_inode(entry.process, entry.target)))
+        return fail_pre(CODE.INSTALL_FAILED, 'The running binary could not be verified for rollback.');
 
     // step 2 — 解析下载 URL + 文件名 + 版本(用于 checksums/日志)
     let dl_url = '';
@@ -2518,31 +3092,33 @@ function _update_binary_locked(req) {
     if (length(tarball) == 0)
         tarball = 'netbird_download.tar.gz';
 
-    // per-call 独立工作目录(mktemp -d;缺失则回落固定路径)——所有临时物(tarball/checksums/
-    // 解压件/目标备份)都落在 work 下,cleanup 一次删整目录。work 在 /tmp(tmpfs):备份不落
-    // overlay(峰值省空间);并发/重入时各自独立目录,不互相清理。
-    let _mk = _popen_simple('mktemp -d /tmp/nb-update.XXXXXX 2>/dev/null');
-    let work = trim(_mk.out);
-    // 注:ucode 的 access() **没有 'd' 模式**(只支持 r/w/x/f),`access(x,'d')` 恒返 null。原写法
-    //   `!access(work,'d')` 永远为真 → 每次都回落到固定 `/tmp/nb-update`、把刚 mktemp 出来的空目录
-    //   丢弃不清(每次下载泄漏一个空的 /tmp/nb-update.XXXXXX,且 per-call 隔离从未真正生效)。
-    //   用 'f'(存在即可,目录也算)正确判定 mktemp 是否成功。
-    if (length(work) == 0 || !access(work, 'f')) {
-        work = '/tmp/nb-update';
-        _popen_simple('rm -rf ' + shell_quote(work) + ' 2>/dev/null && mkdir -p ' + shell_quote(work));
-    }
-    // 本地文件名固定,不用远端文件名:直链 basename 恰为 netbird 时会与解压目标同路径,
-    // `cat X > X` 先截断再读,下载物自毁。远端名(tarball)只用于 checksum 匹配。
-    let tgz_path    = work + '/download.pkg';
-    let sums_path   = work + '/checksums.txt';
-    let extract_dir = work;
-    let new_bin     = work + '/netbird';
-    let bak_path    = work + '/target.bak';
-
-    let cleanup = function() {
-        _popen_simple('rm -rf ' + shell_quote(work) + ' 2>/dev/null');
-    };
     let progress_total = _http_content_length(dl_url, dl_headers);
+    let temp_volume = _volume('/tmp');
+    let cap = temp_volume && temp_volume.available != null ?
+        temp_volume.available - 1024 * 1024 : 0;
+    if (temp_volume?.memory)
+        cap = min(cap, (temp_volume.ram || 0) - 4 * 1024 * 1024);
+    // Keep room for the checksum list and filesystem rounding.
+    cap = min(cap - 256 * 1024, 128 * 1024 * 1024);
+    if (progress_total > 0)
+        cap = min(cap, progress_total + 1024);
+    let preview = _binary_plan(binary_fs.lstat(_NB_REL_BIN) ? 'replace' : 'download', _NB_REL_BIN,
+        progress_total || null, null, !entry.process || _trusted_binary(entry.target), null);
+    if (cap < 1024 * 1024 || (progress_total > 0 && cap < progress_total) || preview.status == 'blocked')
+        return fail_pre(CODE.INSUFFICIENT_SPACE, 'Not enough temporary storage or RAM for the archive.');
+
+    let mk = _popen_simple('mktemp -d /tmp/nb-update.XXXXXX 2>/dev/null');
+    let work = trim(mk.out);
+    if (mk.code != 0 || !match(work, /^\/tmp\/nb-update\.[a-zA-Z0-9]{6}$/))
+        return fail_pre(CODE.INSTALL_FAILED, 'Could not prepare private download storage.');
+    let tgz_path = work + '/download.pkg';
+    let sums_path = work + '/checksums.txt';
+    let staged = null;
+    let cleanup = function() {
+        _remove_stage(work);
+        if (!binary_fs.lstat(_NB_JOURNAL))
+            _remove_stage(staged);
+    };
     let fail_work = function(code, message, phase) {
         _progress_phase(phase || 'failed', message, tgz_path, progress_total);
         cleanup();
@@ -2557,15 +3133,12 @@ function _update_binary_locked(req) {
 
     // step 3 — 下载 tarball(经 _dl_cmd 多下载器回落;下载器自带超时防卡死;URL 已 shell_quote)。
     _progress_phase('downloading', 'Downloading...', tgz_path, progress_total);
-    let dl = _popen_simple(_dl_cmd(dl_url, tgz_path, dl_secs, progress_total, dl_headers));
+    let dl = _popen_simple('ulimit -f ' + int(cap / 512) + ' || exit 1; ' +
+        _dl_cmd(dl_url, tgz_path, dl_secs || 180, progress_total, dl_headers));
     if (_progress_canceled() || dl.code == 130)
         return cancel_work();
     if (dl.code != 0) {
-        // 下载器的报错(如 `curl: (28) ...`)在输出末尾,取最后 300 字符。
-        let dl_err = trim(dl.out);
-        if (length(dl_err) > 300)
-            dl_err = substr(dl_err, length(dl_err) - 300);
-        return fail_work(CODE.DOWNLOAD_FAILED, 'Failed to download the binary: ' + dl_err);
+        return fail_work(CODE.DOWNLOAD_FAILED, 'The download failed or exceeded its temporary storage budget.');
     }
     _progress_phase('verifying', 'Verifying checksum and architecture...', tgz_path, progress_total);
     if (_progress_canceled())
@@ -2615,7 +3188,7 @@ function _update_binary_locked(req) {
             sums_url = sums_asset;
             sums_headers = [ 'Accept: application/octet-stream' ];
         }
-        let ds = _popen_simple(_dl_cmd(sums_url, sums_path, 60, null, sums_headers));
+        let ds = _popen_simple('ulimit -f 512 || exit 1; ' + _dl_cmd(sums_url, sums_path, 60, null, sums_headers));
         if (_progress_canceled())
             return cancel_work();
         if (ds.code == 0) {
@@ -2636,277 +3209,135 @@ function _update_binary_locked(req) {
                     return fail_work(CODE.CHECKSUM_MISMATCH,
                                      sprintf('sha256 checksum mismatch (expected=%s… actual=%s); aborted',
                                              substr(expected, 0, 16), length(actual) == 64 ? substr(actual, 0, 16) : '(compute failed)'));
-            } else if (!is_custom) {
+            } else {
                 // 文案固定(不拼资产名),前端经后台进度只拿到 message,固定串才能按 po 翻译。
                 return fail_work(CODE.CHECKSUM_MISMATCH,
                                  'The official checksum list has no entry for this download, so it was not installed. Try again later; the release may still be publishing its files.');
-            } else {
-                checksum_note = 'no matching filename in checksums; skipped sha256';
             }
-        } else if (!is_custom) {
+        } else {
             return fail_work(CODE.CHECKSUM_MISMATCH,
                              'Could not download the official checksum list, so the download was not installed. Check that the router can reach github.com, then try again.');
-        } else {
-            checksum_note = 'could not fetch checksums; skipped sha256 (custom mirror/network)';
         }
     } else {
-        checksum_note = 'no version in filename; skipped sha256';
+        return fail_work(CODE.CHECKSUM_MISMATCH, 'Provide a trusted checksum for this download.');
     }
 
-    // step 5 — 取出 netbird 二进制。下载物可能是 **tar.gz**(官方/镜像 release 包,取 netbird 成员),
-    //   也可能是 **直接的二进制直链**(用户自贴):先按 ELF 魔数探测,是 ELF 就直接用,否则按 tar.gz 解压。
     _progress_phase('extracting', 'Extracting binary...', tgz_path, progress_total);
     if (_progress_canceled())
         return cancel_work();
-    _popen_simple('mkdir -p ' + shell_quote(extract_dir));
-    if (_elf_machine(tgz_path) > 0) {
-        // 下载物本身就是 ELF 可执行 → 截断式写入 new_bin(overlay 峰值 1×),后续 step6/7 照常校验。
-        // 整组 `{ …; } 2>&1` 收 stderr(同 step 9:`2>&1` 不能只绑末尾 chmod,否则 cat 写失败报错丢失)。
-        let cp = _popen_simple('{ cat ' + shell_quote(tgz_path) + ' > ' + shell_quote(new_bin) +
-                               ' && chmod +x ' + shell_quote(new_bin) + ' ; } 2>&1');
-        if (cp.code != 0 || !access(new_bin, 'f'))
-            return fail_work(CODE.INSTALL_FAILED, 'Failed to save the downloaded binary: ' +
-                             (length(trim(cp.out)) > 0 ? substr(trim(cp.out), 0, 200)
-                                                       : sprintf('write exited %d with no output (storage may be full)', cp.code)));
-    } else {
-        // 先验**整包完整性**(tar -tzf 全量遍历归档):>1MB 但被截断/损坏的下载(典型「下载中断」,
-        // 大小预检放过)在解压前就判出 = 下载侧问题(DOWNLOAD_FAILED 更准),而非笼统 install 失败;
-        // 失败清理 work。注:也挡住「下成了非 tar.gz 的错误页/直链非 ELF」的情况。
-        let archive_check = _popen_simple('tar -tzf ' + shell_quote(tgz_path) + ' >/dev/null 2>&1');
-        if (archive_check.code != 0)
-            return fail_work(CODE.DOWNLOAD_FAILED, 'The downloaded archive is incomplete or corrupt (download interrupted, or the URL returned an error page instead of a tarball).');
-        // 整包完整 → 仅解出 netbird 成员
-        let untar = _popen_simple('tar -xzf ' + shell_quote(tgz_path) + ' -C ' + shell_quote(extract_dir) + ' netbird 2>&1');
-        if (untar.code != 0 || !access(new_bin, 'f'))
-            return fail_work(CODE.INSTALL_FAILED, 'Could not extract netbird (the download is neither an ELF binary nor a tar.gz containing a netbird member): ' + substr(untar.out, 0, 300));
+    let direct = _elf_machine(tgz_path) > 0;
+    let bytes = _file_size_bytes(tgz_path);
+    if (!direct) {
+        let listing = _popen_simple(_to('tar -tvzf ' + shell_quote(tgz_path) + ' netbird 2>/dev/null', 120));
+        let member = match(trim(listing.out), /^-\S*\s+\S+\s+([0-9]+)\s+[^\n]*\snetbird$/);
+        if (listing.code != 0 || !member)
+            return fail_work(CODE.DOWNLOAD_FAILED, 'Could not determine the size of the archived binary.');
+        bytes = int(member[1]);
     }
-    // 下载包已用完(校验和在解压前已核对):立即删除,压低 /tmp(内存)峰值。
+    let destination = _volume(_NB_REL_DIR);
+    let reuse_archive = direct && temp_volume?.id && temp_volume.id == destination?.id;
+    let plan = _binary_plan(binary_fs.lstat(_NB_REL_BIN) ? 'replace' : 'download', _NB_REL_BIN, 0,
+        reuse_archive ? 0 : bytes, true, null, !is_custom ? _snapshot_plan(_NB_REL_BIN).bytes : 0);
+    if (plan.status != 'ready' || bytes < 1024 * 1024)
+        return fail_work(CODE.INSUFFICIENT_SPACE, 'Not enough space to stage the new binary while retaining the current file.');
+    staged = _binary_dir(_NB_REL_BIN);
+    if (!staged)
+        return fail_work(CODE.INSTALL_FAILED, 'Could not create a private staging directory on the destination.');
+    let new_bin = staged + '/candidate';
+    let qarchive = shell_quote(tgz_path), qbin = shell_quote(new_bin);
+    let extract = reuse_archive ?
+        { code: binary_fs.rename(tgz_path, new_bin) ? 0 : 1 } :
+        _popen_simple('ulimit -f ' + int((bytes + 511) / 512) + ' && ' +
+            '{ ' + (direct ? 'cat ' : 'tar -xOzf ') + qarchive + (direct ? '' : ' netbird') + ' > ' + qbin + '; } 2>&1');
+    if (extract.code != 0 && match(extract.out || '', /No space left|ENOSPC/i))
+        return fail_work(CODE.INSUFFICIENT_SPACE, 'Storage filled up in staging. The previous binary was left in place.');
+    if (extract.code != 0 || _file_size_bytes(new_bin) != bytes || !binary_fs.chmod(new_bin, 0755))
+        return fail_work(CODE.INSTALL_FAILED, 'Could not extract the complete binary into staging.');
     unlink(tgz_path);
-    // 解压/直链保存后再次检查大小:tar 可能生成截断成员,ELF 魔数也可能出现在不完整直链里。
-    let new_kb = _file_size_kb(new_bin);
-    if (new_kb < 1024)
-        return fail_work(CODE.INSTALL_FAILED,
-                         sprintf('Extracted netbird binary is incomplete or too small (%d KB); removed the partial download.', new_kb < 0 ? 0 : new_kb));
-
-    // step 6 — ELF arch 校验(硬闸:坏包/错架构绝不安装,否则替换后 netbird 服务崩)。
-    //   release:比对本机 arch 对应的 netbird e_machine(4 架构表);
-    //   custom:比对本机原生 ELF e_machine(支持任意架构 + 端序;读不到本机 ELF 回落 4 架构表)。
-    // 注:ELF 校验覆盖机器类型 + 端序,但不覆盖 mips 浮点 ABI(hard/soft);custom 路径的
-    //   浮点不符由 step 7 的 `version` 可执行性兜底(用户自贴 URL 属高级操作)。
-    let want_em = is_custom ? _native_emachine() : _arch_emachine(arch);
-    if (want_em < 0)
-        want_em = _arch_emachine(arch);
-    let got_em = _elf_machine(new_bin);
-    if (got_em < 0)
-        return fail_work(CODE.ARCH_MISMATCH, 'The downloaded file is not a valid ELF executable; installation aborted.');
-    if (want_em > 0 && got_em != want_em)
-        return fail_work(CODE.ARCH_MISMATCH,
-                         sprintf('Downloaded package arch mismatch: host e_machine=%d, package e_machine=%d; installation aborted', want_em, got_em));
-    let host_id = _native_elf_ident();
-    if (length(host_id) > 0 && _elf_ident(new_bin) != host_id)
-        return fail_work(CODE.ARCH_MISMATCH,
-                         'The downloaded binary was built for a different word size or byte order than this device; installation aborted.');
-
-    // step 7 — 解压件能执行 version(完整性兜底)
+    if (!_valid_local_elf(new_bin))
+        return fail_work(CODE.ARCH_MISMATCH, 'The staged executable does not match this device architecture.');
+    let new_ver = _file_version(new_bin);
+    if (!new_ver || (!is_custom && new_ver != ver))
+        return fail_work(CODE.INSTALL_FAILED, 'Could not verify the version of the staged binary.');
+    let target_path = is_custom ? _custom_version_path(new_ver) : _NB_REL_BIN;
+    let old = binary_fs.lstat(target_path);
+    if (old && old.type != 'file')
+        return fail_work(CODE.INSTALL_FAILED, 'The destination is not a regular file. It was left in place.');
+    let from_ver = _trusted_binary(target_path) ? _file_version(target_path) : '';
+    let digest = _binary_digest(new_bin);
+    if (!digest)
+        return fail_work(CODE.INSTALL_FAILED, 'Could not record the verified binary checksum.');
+    _progress_phase('installing', 'Installing binary...', null, progress_total);
     if (_progress_canceled())
         return cancel_work();
-    let chk = _popen_simple('chmod +x ' + shell_quote(new_bin) + '; ' + shell_quote(new_bin) + ' version 2>&1');
-    let new_ver = _parse_version_output(chk.out);
-    if (length(new_ver) == 0)
-        return fail_work(CODE.INSTALL_FAILED, 'The downloaded binary cannot run "version" (possibly corrupt): ' + substr(chk.out, 0, 200));
-
-    // step 7b — 决定目标路径:custom(非空 url)按版本号存 netbird-v<ver>(不覆盖 release、新文件不动 active);
-    //            release(空 url)写 _NB_REL_BIN。
-    let target_path = _NB_REL_BIN;
-    if (is_custom) {
-        let sv = _sanitize_version(new_ver);
-        if (length(sv) == 0)
-            return fail_work(CODE.INSTALL_FAILED, 'Could not parse a valid version from the binary (' + substr(new_ver, 0, 40) + '); refusing to save it by name.');
-        target_path = _custom_version_path(sv);
-    }
-    // 变量名避开 `from`:它在较早的 ucode 里是保留字(import ... from ...),
-    // 用作标识符会让整个文件解析失败。返回体的 `from` 键名不变。
-    let from_ver = access(target_path, 'x') ? _file_version(target_path) : '';
-
-    // step 8 — 备份目标(若存在);仅当目标正是当前运行的二进制时才停 daemon(避 ETXTBSY,所有 sibling 分支一致)
-    _progress_phase('installing', 'Installing binary...', tgz_path, progress_total);
-    if (_progress_canceled())
-        return cancel_work();
-    let active_bin = _active_binary_path();
-    let need_stop = (target_path == active_bin);
-    if (access(target_path, 'f')) {
-        // 备份必须完整才能动目标:/tmp 不足时半截备份会在失败回滚时被写回,反而毁掉可用的旧版本。
-        let bk = _popen_simple('cat ' + shell_quote(target_path) + ' > ' + shell_quote(bak_path) + ' 2>&1');
-        if (bk.code != 0 || _file_size_bytes(bak_path) != _file_size_bytes(target_path)) {
-            _popen_simple('rm -f ' + shell_quote(bak_path) + ' 2>/dev/null');
-            return fail_work(CODE.INSUFFICIENT_SPACE,
-                             'Not enough temporary space to back up the current binary; nothing was changed.');
-        }
-    }
-    let stopped = false;
-    if (need_stop) {
-        _popen_simple('/etc/init.d/netbird stop 2>&1');
-        if (!_wait_daemon_gone()) {
-            let stop_msg = 'The netbird daemon did not stop in time; replacement aborted to protect the current binary.';
-            _progress_phase('failed', stop_msg, tgz_path, progress_total);
-            cleanup();
-            _popen_simple('rm -f ' + shell_quote(bak_path) + ' 2>/dev/null');
-            _popen_simple('/etc/init.d/netbird start 2>&1');
-            return err(CODE.INSTALL_FAILED, stop_msg);
-        }
-        stopped = true;
-    }
-
-    // step 9 — 截断式写入 target(1× 峰值,省 overlay 空间);验证;失败兜底。
-    //   整组用 `{ …; } 2>&1` 收 stderr:原写法 `… cat > target && chmod … 2>&1` 的 `2>&1` 只绑定末尾
-    //   chmod,`cat > target` 写失败(如 overlay 空间不足 ENOSPC)的报错落在未捕获的 stderr → 错误明细
-    //   空白(已知 bug:UI 显示「Failed to write the binary:」后面什么都没有)。整组重定向后 wr.out 拿到真因。
-    //   先删除再写:目标若仍被某个进程执行(停服务时恰在运行的 netbird CLI,如 status 采样或设置应用里的 up),
-    //   原地覆盖会报 Text file busy;删除正在执行的文件是允许的,已在运行的进程继续使用旧 inode。
-    //   无进程占用时空间峰值与原地写相同;失败时由下方备份还原。
-    let wr = _popen_simple('{ mkdir -p ' + shell_quote(_NB_REL_DIR) + ' && rm -f ' + shell_quote(target_path) +
-                           ' && cat ' + shell_quote(new_bin) +
-                           ' > ' + shell_quote(target_path) + ' && chmod 0755 ' + shell_quote(target_path) + ' ; } 2>&1');
-    let to = (wr.code == 0) ? _file_version(target_path) : '';
-    if (wr.code != 0 || length(to) == 0) {
-        // 写入成功却读不到版本:回滚前用同一命令再跑一次并保留 stderr,让错误明细带上真实退出码与输出
-        //   (例如包装命令本身不可用时的 127),而不是一律归为文件损坏。
-        let ver_diag = (wr.code == 0) ? _popen_simple(_to(shell_quote(target_path) + ' version 2>&1')) : null;
-        // 失败兜底:有备份(=target 原已存在)则还原旧二进制;无备份(=本就是新文件)则删掉**半成品**——
-        //   `cat > target` 即便写失败也已 create/truncate 出 target,且因 `&&` 短路 chmod 没跑 → 残片为
-        //   非可执行的 0644;若不删,会被 _list_custom_versions 当成「已下载版本」列出(幽灵版本),切换时
-        //   又因 access(x)=false 报「not downloaded」(已知 bug)。
-        let restored = false;
-        if (access(bak_path, 'f')) {
-            _popen_simple('cat ' + shell_quote(bak_path) + ' > ' + shell_quote(target_path) +
-                          ' && chmod 0755 ' + shell_quote(target_path) + ' 2>/dev/null');
-            restored = (length(_file_version(target_path)) > 0);   // 只有旧版本确实能运行才算已还原
-        } else {
-            _popen_simple('rm -f ' + shell_quote(target_path) + ' 2>/dev/null');
-        }
-        if (stopped)
-            _popen_simple('/etc/init.d/netbird start 2>&1');
-        cleanup();
-        _popen_simple('rm -f ' + shell_quote(bak_path) + ' 2>/dev/null');
-        // 空间不足(ENOSPC)单列 code,前端本地化「删旧版本」可操作提示(K1);其它写失败走 install_failed + 明细。
-        let raw = trim(wr.out);
-        if (match(raw, /[Nn]o space left|ENOSPC/)) {
-            let space_msg = restored ? 'storage filled up during install (previous binary kept)' : 'storage filled up during install';
-            _progress_phase('failed', space_msg, tgz_path, progress_total);
-            return err(CODE.INSUFFICIENT_SPACE, space_msg);
-        }
-        // 明细:即使 wr.out 为空也给可操作信息(写命令非零但无输出多为 overlay 空间不足/只读)。
-        let detail;
-        if (length(raw) > 0)
-            detail = substr(raw, 0, 200);
-        else if (wr.code != 0)
-            detail = sprintf('write command exited %d with no output (storage may be full or read-only)', wr.code);
-        else {
-            let diag_out = substr(trim(ver_diag.out), 0, 160);
-            detail = sprintf('the written file could not report its version (exit %d%s)', ver_diag.code,
-                             length(diag_out) > 0 ? ': ' + diag_out : ', no output; truncated or corrupt');
-        }
-        let write_msg = 'Failed to write the binary' + (restored ? '; restored the previous one' : '') + ': ' + detail;
-        _progress_phase('failed', write_msg, tgz_path, progress_total);
-        return err(CODE.INSTALL_FAILED, write_msg);
-    }
-
-    // step 10 — 重启(若停过);清理
-    if (stopped)
-        _popen_simple('/etc/init.d/netbird start 2>&1');
-    _progress_phase('done', 'Binary installed.', tgz_path, progress_total);
+    let result = _commit_binary(staged, target_path, new_ver, _binary_entry(), digest);
+    if (!result.ok)
+        return fail_work(result.code, result.message);
+    _progress_phase('done', 'Binary installed.', null, progress_total);
     cleanup();
-    _popen_simple('rm -f ' + shell_quote(bak_path) + ' 2>/dev/null');
-
-    return ok({ from: from_ver, to: to, active_source: _active_source(), checksum_note: checksum_note, path: target_path, custom: is_custom });
+    return ok({ from: from_ver, to: new_ver, active_source: _active_source(), checksum_note, path: target_path, custom: is_custom });
 }
 // _do_update_binary(req) — _update_binary_locked 的互斥包装(二进制操作串行,见 _binop_guard)。
 function _do_update_binary(req) { return _binop_guard(_update_binary_locked, req); }
 
-// _set_binary_source_locked(req) — 切换 daemon 实际运行的二进制来源(release/opkg/custom,三态)。
-// 写 netbird_bin.binary.binary_source(独立配置,不触发 netbird-settings reload)+ 实际切换
-// /usr/bin/netbird(release/custom = symlink;opkg = real file 副本复原)+ 重启 daemon。破坏性 → 前端确认。
-//   opkg 无副本时从软件源安全获取(opkg download / apk fetch 解压,绝不 --force-reinstall / apk add);
-//   custom 需 args.version 指定切到哪个已下载版本。经 _do_set_binary_source 包 _binop_guard 互斥调用。
 function _set_binary_source_locked(req) {
-    let a = (req != null && req.args != null) ? req.args : (req || {});
-    let source = (type(a.source) == 'string') ? a.source : '';
+    let a = req?.args || req || {};
+    let source = a.source, version = _sanitize_version(a.version);
     if (source != 'release' && source != 'opkg' && source != 'custom')
         return err(CODE.INVALID_INPUT, 'source must be release, opkg, or custom.');
-
-    // 解析目标二进制路径(各来源就绪性检查)——**先校验目标可用,通过后再写 binary_source**:
-    // 失败时不留下「configured=新来源 但 active=旧二进制」的不一致(原先先 commit 后校验有此问题)。
-    let target_bin = '';
-    if (source == 'release') {
-        if (!access(_NB_REL_BIN, 'x'))
-            return err(CODE.NOT_INSTALLED, 'The release binary is not downloaded yet — use "Check for updates / Update now" first.');
-        target_bin = _NB_REL_BIN;
-    } else if (source == 'custom') {
-        let version = _sanitize_version(a.version);
-        if (length(version) == 0)
-            return err(CODE.INVALID_INPUT, 'Switching to the custom source requires a valid version.');
-        target_bin = _custom_version_path(version);
-        if (!access(target_bin, 'x'))
-            return err(CODE.NOT_INSTALLED, sprintf('Custom version v%s is not downloaded.', version));
-    } else {
-        // opkg:无副本则非破坏性从 feed 自动获取(_fetch_opkg_binary;绝不 --force-reinstall,免删 init.d)。
-        if (!access(_NB_OPKG_BAK, 'x')) {
-            if (!_opkg_feed_has_netbird())
-                return err(CODE.NOT_INSTALLED, 'The system package feed does not provide netbird, so its binary cannot be fetched automatically. Check your package sources, or use the release or custom source.');
-            let f = _fetch_opkg_binary();
-            if (!f.ok)
-                return err(match(f.err, /[Nn]o space left|ENOSPC/) ? CODE.INSUFFICIENT_SPACE : CODE.INSTALL_FAILED,
-                           'Failed to fetch the package-feed binary automatically: ' + f.err);
+    let checksum = lc(a.checksum || '');
+    if (checksum && !match(checksum, /^[a-f0-9]{64}$/))
+        return err(CODE.INVALID_INPUT, 'Enter the trusted SHA-256 of the existing executable.');
+    let entry = _binary_entry();
+    let target = _source_plan(source, version, entry, checksum);
+    let plan = target.plan;
+    if (!!a.repair != plan.repair)
+        return err(CODE.INSTALL_FAILED, 'Service state changed. Refresh and confirm the switch again.');
+    entry = target.entry;
+    if (source == 'opkg' && checksum && target.path != _NB_OPKG_BIN)
+        return err(CODE.INVALID_INPUT, 'A package checksum applies to the installed package executable.');
+    if (plan.status != 'ready')
+        return err(plan.reason == 'insufficient_space' ? CODE.INSUFFICIENT_SPACE : CODE.INSTALL_FAILED,
+            plan.reason == 'package_reinstall' ? 'Restore the package binary using the system package manager.' :
+            'The binary source could not be safely switched: ' + plan.reason);
+    let selected = _file_version(target.path);
+    if (!selected)
+        return err(CODE.INSTALL_FAILED, 'The selected binary could not report its version.');
+    let marks = loadfile(_LIB + '/fwmark.uc')();
+    let mark = marks.normalize(uci.cursor().get('netbird', 'settings', 'fwmark_base') || '');
+    if (mark == null)
+        return err(CODE.INVALID_INPUT, 'Invalid firewall mark base.');
+    if (mark) {
+        let parts = split(selected, '.');
+        let init = '/etc/init.d/' + _paths.service_name(target.path);
+        let request = _popen_simple(_to(init + ' fwmark_base 2>/dev/null', 3));
+        if ((int(parts[0]) == 0 && int(parts[1]) < 78) || request.code || trim(request.out) != mark)
+            return err(CODE.INSTALL_FAILED, 'The selected service cannot apply the configured firewall mark.');
+    }
+    if (checksum && _proof(target.path) != checksum) {
+        let proof = _binary_dir(_proof_path(target.path));
+        let saved = proof && _write_private(proof + '/verified', checksum + '\n') &&
+            binary_fs.rename(proof + '/verified', _proof_path(target.path));
+        _remove_stage(proof);
+        if (!saved)
+            return err(CODE.INSTALL_FAILED, 'Could not save binary verification information.');
+    }
+    if (target.current) {
+        if (plan.repair) {
+            let process = _local_daemon();
+            if ((entry.process === null ? process !== null : !_same_inode(process, target.path)) ||
+                !_set_enabled(_NB_OPKG_BIN, false))
+                return err(CODE.INSTALL_FAILED, 'Could not disable package autostart.');
+            return ok({ source, active_source: source, running_version: process ? selected : '' });
         }
-        target_bin = _NB_OPKG_BIN;   // opkg = /usr/bin/netbird real file 本体
+        if (!_save_source(source, version))
+            return err(CODE.INSTALL_FAILED, 'Could not save the selected binary source.');
+        return ok({ source, already: true, active_source: _active_source(),
+            running_version: entry.process ? _running_version(entry.target) : '' });
     }
-
-    // 目标来源已确认可用 → 记录用户选择(独立配置文件,不触发 netbird down→up)。
-    let c = uci.cursor();
-    if (c.get('netbird_bin', 'binary') == null)
-        c.set('netbird_bin', 'binary', 'netbird_bin');
-    c.set('netbird_bin', 'binary', 'binary_source', source);
-    _uci_commit(c, 'netbird_bin');
-
-    // 已是目标来源?(custom 还要确认是同一版本)
-    let active = _active_source();
-    if (active == source && (source != 'custom' || _active_binary_path() == target_bin))
-        return ok({ source: source, already: true, active_source: active, running_version: _running_version(_NB_OPKG_BIN) });
-
-    // 停 daemon 并校验真退出(所有动二进制/symlink 的 sibling 分支一致守 _wait_daemon_gone)
-    _popen_simple('/etc/init.d/netbird stop 2>&1');
-    if (!_wait_daemon_gone()) {
-        _popen_simple('/etc/init.d/netbird start 2>&1');
-        return err(CODE.INSTALL_FAILED, 'The netbird daemon did not stop in time; switch aborted (the binary was not touched).');
-    }
-
-    let sw;
-    if (source == 'opkg') {
-        // /usr/bin/netbird 当前可能是 symlink → 先删再写 real file(否则 cat> 穿透 symlink 写坏目标)。
-        sw = _popen_simple('rm -f ' + shell_quote(_NB_OPKG_BIN) + ' && cat ' + shell_quote(_NB_OPKG_BAK) +
-                           ' > ' + shell_quote(_NB_OPKG_BIN) + ' && chmod 0755 ' + shell_quote(_NB_OPKG_BIN) + ' 2>&1');
-    } else {
-        // release / custom:原子换 symlink(先建临时 link 再 mv -f,避免半态)。
-        sw = _popen_simple('ln -sf ' + shell_quote(target_bin) + ' ' + shell_quote(_NB_OPKG_BIN + '.tmp') +
-                           ' && mv -f ' + shell_quote(_NB_OPKG_BIN + '.tmp') + ' ' + shell_quote(_NB_OPKG_BIN) + ' 2>&1');
-    }
-    // 校验切换结果(读 symlink/disk,daemon 仍停——无需先 start;避免 review 指出的「已 start 再回退」窗口)
-    let now = _active_source();
-    let ok_switch = (now == source) && (source != 'custom' || _active_binary_path() == target_bin);
-    if (sw.code != 0 || !ok_switch) {
-        // 切换失败:**仍在停止态**做回退(daemon 未持 inode,rm+cat 无 ETXTBSY、不会把运行中 daemon 留在错二进制)。
-        // 绝不把 /usr/bin/netbird 留成 dangling/缺失:优先回退 release symlink,否则 opkg 副本。
-        if (access(_NB_REL_BIN, 'x'))
-            _popen_simple('ln -sf ' + shell_quote(_NB_REL_BIN) + ' ' + shell_quote(_NB_OPKG_BIN) + ' 2>/dev/null');
-        else if (access(_NB_OPKG_BAK, 'x'))
-            _popen_simple('rm -f ' + shell_quote(_NB_OPKG_BIN) + ' && cat ' + shell_quote(_NB_OPKG_BAK) +
-                          ' > ' + shell_quote(_NB_OPKG_BIN) + ' && chmod 0755 ' + shell_quote(_NB_OPKG_BIN) + ' 2>/dev/null');
-        _popen_simple('/etc/init.d/netbird start 2>&1');
-        return err(CODE.INSTALL_FAILED, sprintf('Failed to switch to %s; rolled back: %s', source, substr(sw.out, 0, 200)));
-    }
-    // 成功:启动切换后的二进制(单次 start,在校验之后)
-    _popen_simple('/etc/init.d/netbird start 2>&1');
-    return ok({ source: source, active_source: now, running_version: _running_version(_NB_OPKG_BIN) });
+    if (entry.process != null && probe_iface_backend().ready === false)
+        return err(CODE.INSTALL_FAILED, 'Install WireGuard or TUN before switching clients.');
+    return _switch_provider(entry, target.path, source, version, selected);
 }
 // _do_set_binary_source(req) — _set_binary_source_locked 的互斥包装(见 _binop_guard)。
 function _do_set_binary_source(req) { return _binop_guard(_set_binary_source_locked, req); }
@@ -2921,18 +3352,19 @@ function _delete_custom_binary_locked(req) {
     let path = _custom_version_path(version);
     if (!access(path, 'f'))
         return err(CODE.NOT_INSTALLED, sprintf('Custom version v%s does not exist.', version));
-    if (_active_source() == 'custom' && _active_binary_path() == path)
+    if (_same_inode(_active_binary_path(), path) || _same_inode(_local_daemon(), path))
         return err(CODE.INVALID_INPUT, sprintf('v%s is in use and cannot be deleted; switch to another source or version first.', version));
     let r = _popen_simple('rm -f ' + shell_quote(path) + ' 2>&1');
     if (r.code != 0 || access(path, 'f'))
         return err(CODE.INSTALL_FAILED, 'Failed to delete: ' + substr(r.out, 0, 200));
+    unlink(path + '.sha256');
     return ok({ deleted: version });
 }
 // _do_delete_custom_binary(req) — _delete_custom_binary_locked 的互斥包装(见 _binop_guard)。
 function _do_delete_custom_binary(req) { return _binop_guard(_delete_custom_binary_locked, req); }
 
-// _ensure_configured_binary() — 首连兜底:让「配置来源」(默认 release)成为 active(用户拍板:首连自动下 release)。
-// 触发条件:① 配置来源=release(用户未手动切到 opkg/custom) ② release 尚非 active。动作:
+// Only an explicitly configured release source can trigger a download on connect.
+// 触发条件:① 配置来源=release ② release 尚非 active。动作:
 //   - release 已下载 → 切过去;
 //   - release 未下载 + 本机有官方 release 架构(amd64/arm64/386/armv6)→ 下载 GitHub latest 再切;
 //   - 下载失败 / 本机无官方 release(mips 等)→ 静默保持现状(feed 兜底),配置仍记 release 待下次重试。
@@ -2944,11 +3376,13 @@ const _NB_AUTODL_FAILED = '/tmp/luci-netbird-autodownload.failed';
 const _NB_AUTODL_BACKOFF = 1800;
 
 function _ensure_configured_binary() {
-    if (_uci_binary('binary_source', 'release') != 'release')
-        return;                                       // 用户已手动切走 → 尊重,不覆盖
+    if (binary_fs.lstat(_NB_JOURNAL) && !_binop_guard(function() { return ok({}); }, {}).ok)
+        return;
+    if (_uci_binary('binary_source', '') != 'release')
+        return;
     if (_active_source() == 'release')
         return;                                       // 已是 release → no-op
-    if (!access(_NB_REL_BIN, 'x')) {
+    if (!_trusted_binary(_NB_REL_BIN)) {
         let det = _detect_arch();
         if (length(det.arch) == 0 || !match(det.arch, _ARCH_RE))
             return;                                   // 本机无官方 release(mips 等)→ feed 兜底
@@ -3144,12 +3578,14 @@ function _do_up(req) {
     if (length(arg_url) > 0)
         _persist_mgmt_url(arg_url);
 
-    // 首连兜底:配置来源=release(默认)但 release 未就位时,先下载并切到 release
+    // 首连兜底:显式配置来源=release 但 release 未就位时,先下载并切到 release
     // (失败则用 feed 兜底,绝不阻断本次连接)。release 就位后 no-op。注:首次会增加
     // ~数十秒下载耗时(前端 do_up 已是长调用,见上轮询说明)。watchdog 的周期重连只恢复
     // 已有连接、不做下载:rpcd 单线程,重连里的下载会让整个 LuCI 周期性停摆。
     if (!(type(a.caller) == 'string' && a.caller == 'watchdog'))
         _ensure_configured_binary();
+    if (binary_fs.lstat(_NB_JOURNAL))
+        return err(CODE.CONNECT_FAILED, 'Resolve the interrupted NetBird switch before starting the service.');
 
     let bin = resolve_netbird_bin();
     if (bin == null)
@@ -3318,7 +3754,12 @@ function _do_reconnect(req) {
     return _do_up({ args: { management_url: '', setup_key: '', caller: '' } });
 }
 
-return {
+// The existing settings service invokes this once at boot, before NetBird starts.
+if (getenv('NB_RECOVER_BINARY_ON_BOOT') == '1')
+    return _binop_guard(function () { return ok({}); }, {});
+
+
+let services = {
     'luci.netbird': {
         // ==== 13 read ====（ACL read.ubus.luci.netbird 对齐）
 
@@ -3326,7 +3767,9 @@ return {
         get_status: {
             args: {},
             call: _safe(function() {
-                return ok(probe_state());
+                let status = probe_state();
+                status.conntrack = access('/usr/sbin/conntrack', 'x') || access('/usr/bin/conntrack', 'x');
+                return ok(status);
             }),
         },
 
@@ -3521,7 +3964,7 @@ return {
         // args.check_remote=true 才拉 GitHub latest + opkg upgradable（「检测更新」按钮，避限流）。
         // ACL: 方法名已加入 read.ubus.luci.netbird（一字不差）。
         get_binary_info: {
-            args: { check_remote: false },
+            args: { check_remote: false, version: '', checksum: '', checksum_source: '' },
             call: _safe(_do_get_binary_info),
         },
 
@@ -3771,7 +4214,7 @@ return {
         cancel_binary_update:  { args: {}, call: _safe(_do_cancel_binary_update) },
         // set_binary_source — 切换 daemon 运行的二进制来源(release/opkg/custom;custom 带 version);
         // 破坏性 → 前端确认。ACL: 方法名已加入 write.ubus.luci.netbird（一字不差）。
-        set_binary_source:     { args: { source: '', version: '' }, call: _safe(_do_set_binary_source) },
+        set_binary_source:     { args: { source: '', version: '', checksum: '', repair: false }, call: _safe(_do_set_binary_source) },
         // delete_custom_binary — 删非 active 的自定义下载版本(多版本盘面清理)。
         // ACL: 方法名已加入 write.ubus.luci.netbird（一字不差）。
         delete_custom_binary:  { args: { version: '' }, call: _safe(_do_delete_custom_binary) },
@@ -3924,3 +4367,8 @@ return {
         },
     },
 };
+
+let methods = services['luci.netbird'];
+for (let action in ['do_up', 'do_down', 'do_reconnect', 'do_login', 'do_logout', 'do_enable_and_start'])
+    methods[action].call = _client_action(methods[action].call);
+return services;

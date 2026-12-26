@@ -11,6 +11,8 @@ PROG=/usr/share/netbird/netbird-autoreconnect.sh
 
 start_service() {
 	[ -x "$PROG" ] || return 0
+	. /usr/share/netbird/nb-log-level.sh
+	_resolve_bin >/dev/null || return 0
 
 	procd_open_instance
 	procd_set_param command "$PROG"

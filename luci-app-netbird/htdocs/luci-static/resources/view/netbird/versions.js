@@ -16,11 +16,11 @@
 //   - 纯操作按钮,无 Save&Apply / form.Map;binary_source 由 set_binary_source rpc 直写 UCI。
 // 渲染全程 E()/dom-helpers(XSS 安全基线)。
 
-var callBinaryInfo   = rpc.declare({ object: 'luci.netbird', method: 'get_binary_info',     params: ['check_remote'],      expect: {} });
+var callBinaryInfo   = rpc.declare({ object: 'luci.netbird', method: 'get_binary_info',     params: ['check_remote', 'version', 'checksum', 'checksum_source'],      expect: {} });
 var callStartUpdate = rpc.declare({ object: 'luci.netbird', method: 'start_binary_update', params: ['url', 'checksum'], expect: {} });
 var callBinaryProgress = rpc.declare({ object: 'luci.netbird', method: 'get_binary_update_progress', params: [], expect: {} });
 var callCancelUpdate = rpc.declare({ object: 'luci.netbird', method: 'cancel_binary_update', params: [], expect: {} });
-var callSetSource    = rpc.declare({ object: 'luci.netbird', method: 'set_binary_source',    params: ['source', 'version'], expect: {} });
+var callSetSource    = rpc.declare({ object: 'luci.netbird', method: 'set_binary_source',    params: ['source', 'version', 'checksum', 'repair'], expect: {} });
 var callDeleteCustom = rpc.declare({ object: 'luci.netbird', method: 'delete_custom_binary', params: ['version'],           expect: {} });
 var callLuciAppCheck = rpc.declare({ object: 'luci.netbird', method: 'check_luci_app_update', params: [], expect: {} });
 var callLuciAppUpdate = rpc.declare({ object: 'luci.netbird', method: 'update_luci_app', params: [], expect: {} });
@@ -55,10 +55,6 @@ function pkgMgrName(d) {
 	return (d && d.pkg_mgr === 'apk') ? 'apk' : 'opkg';
 }
 
-function pkgFetchCommand(d) {
-	return (pkgMgrName(d) === 'apk') ? 'apk fetch' : 'opkg download';
-}
-
 // 下载器读不了 github.com 的超长响应头时,官方版下载会被后端直接拒绝;文案与后端失败 message 同串,
 // 版本页提前提示和下载失败提示共用一条翻译。
 function curlRequiredText(d) {
@@ -88,14 +84,12 @@ return view.extend({
 	render: function (res) {
 		var self = this;
 		self._bin = (res && res.ok && res.data) ? res.data : {};
-		self._sel = self._bin.active_source || 'release';   // 默认显示当前 active 来源
+		self._sel = self._bin.active_source || 'opkg';   // 默认显示当前 active 来源
 		self._relLatest = null;                             // checkUpdate(release) 结果缓存
 		self._luciAppLatest = null;                         // checkLuciAppUpdate 结果缓存
 
 		var container = E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('NetBird') + ' — ' + _('Versions')),
-			E('div', { 'class': 'cbi-map-descr' },
-				_('The %s package is the fallback baseline; the latest official build has more complete features.').format(pkgMgrName(self._bin)))
+			E('h2', {}, _('NetBird') + ' — ' + _('Versions'))
 		]);
 
 		// ── 当前状态块 ───────────────────────────────────────────────────────
@@ -164,7 +158,18 @@ return view.extend({
 				E('div', { 'class': 'nb-pair' }, [
 					E('span', { 'class': 'nb-pair-label' }, _('Active source')),
 					E('div', { 'class': 'nb-pair-value nb-pair-value-block' }, [
-						nb.statusPill('connected', srcLabel(d.active_source || 'release')),
+						d.active_source ? nb.statusPill('connected', srcLabel(d.active_source)) : '-',
+						d.plans && d.plans.release && d.plans.release.repair
+							? E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(this, 'switchSource', 'release') }, _('Restore official client'))
+							: d.binary_path && ['conflict', 'unknown', 'broken_link'].indexOf(d.binary_path.state) >= 0
+							? E('div', { 'class': 'alert-message warning' }, _('Another NetBird process or an unknown launcher was detected. Check the services before switching clients.'))
+							: E('span', {}),
+						d.active_source === 'release' || d.active_source === 'custom'
+							? E('div', { 'class': 'cbi-section-descr' }, _('Removing LuCI stops the managed client. Keep an independent connection to the router.'))
+							: E('span', {}),
+						d.binary_path && !d.active_source && !d.configured_source
+							? E('div', { 'class': 'cbi-section-descr' }, _('Choose a binary source below.'))
+							: E('span', {}),
 						releaseMissing(d)
 							? E('div', { 'class': 'cbi-section-descr', 'style': 'color:#a00;margin-top:.3em' },
 								_('The configured source is NetBird-Release, but its binary is not on this device (it is not kept across firmware upgrades, or the automatic download did not finish), so another build is running. Select NetBird-Release below, click "Check for updates", then "Update now". On a slow connection, you can use a mirror URL under "Custom download".'))
@@ -209,7 +214,7 @@ return view.extend({
 	// 切换按钮(active 来源返 null,不显示「此来源已生效」);非 active 显示「切换到此来源」(就绪才可点)。
 	// 与其它操作按钮同进 cbi-section-actions,保持同一左对齐轴(布局修复)。
 	switchButton: function (source, available) {
-		var self = this, active = (self._bin || {}).active_source || 'release';
+		var self = this, active = (self._bin || {}).active_source;
 		if (source === active)
 			return null;
 		var btn = E('button', {
@@ -425,7 +430,6 @@ return view.extend({
 	renderDetail: function () {
 		var self = this, d = self._bin || {}, sel = self._sel;
 		var pkgMgr = pkgMgrName(d);
-		var fetchCmd = pkgFetchCommand(d);
 		var rows = [];
 
 		if (sel === 'release') {
@@ -433,6 +437,16 @@ return view.extend({
 			rows.push(E('p', { 'class': 'cbi-section-descr' }, _('This is the official NetBird Release build.')));
 			rows.push(nb.pair(_('Version'), rel.installed ? (fmtVer(rel.version) || '-') : _('Not installed')));
 			rows.push(nb.pair(_('Path'), rel.path || '/usr/share/netbird/bin/netbird-release'));
+			if (rel.needs_verification) {
+				self._existingChecksum = E('input', { 'type': 'text', 'class': 'cbi-input-text',
+					'aria-label': _('Trusted SHA-256 of the existing executable'),
+					'placeholder': _('Trusted SHA-256 of the existing executable') });
+				rows.push(E('p', {}, [
+					self._existingChecksum, ' ',
+					E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(self, 'verifyRelease') },
+						_('Verify and use existing binary'))
+				]));
+			}
 			if (d.official_needs_curl)
 				rows.push(E('p', { 'class': 'cbi-section-descr', 'style': 'color:#a00' }, curlRequiredText(d)));
 			self._relCheck = E('div', { 'style': 'margin:.5em 0' });
@@ -452,16 +466,21 @@ return view.extend({
 			rows.push(E('p', { 'class': 'cbi-section-descr' }, _('This is the OpenWrt package-repository build.')));
 			rows.push(nb.pair(_('Version'), op.version ? (fmtVer(op.version) || '-') : _('Not installed / not in %s database').format(pkgMgr)));
 			rows.push(nb.pair(_('Path'), op.path || '/usr/bin/netbird'));
-			// 提示:无副本但 feed 可用 → 切换时自动获取;feed 也无 → 红字
-			if (!op.copy_preserved && op.binary_available)
-				rows.push(E('p', { 'class': 'cbi-section-descr' },
-					_('No local %s binary copy is kept; switching will fetch it from the %s feed automatically (%s).').format(pkgMgr, pkgMgr, fetchCmd)));
-			else if (!op.binary_available && op.lists_loaded === false)
-				rows.push(E('p', { 'class': 'cbi-section-descr', 'style': 'color:#a00' },
-					_('The %s package lists are not loaded (they are cleared on reboot), so netbird cannot be looked up. Run "%s update", then reload this page.').format(pkgMgr, pkgMgr)));
-			else if (!op.binary_available)
-				rows.push(E('p', { 'class': 'cbi-section-descr', 'style': 'color:#a00' },
-					_('The %s feed does not provide netbird on this device, so switching is unavailable. Check your package sources.').format(pkgMgr)));
+			if (op.needs_verification) {
+				self._packageChecksum = E('input', { 'type': 'text', 'class': 'cbi-input-text',
+					'aria-label': _('Trusted SHA-256 of the existing executable'),
+					'placeholder': _('Trusted SHA-256 of the existing executable') });
+				rows.push(E('p', {}, [
+					self._packageChecksum, ' ',
+					E('button', { 'class': 'btn cbi-button', 'click': ui.createHandlerFn(self, 'verifyPackage') },
+						_('Verify and use existing binary'))
+				]));
+			} else if (!op.binary_available) {
+				if (d.active_source === 'release' || d.active_source === 'custom')
+					rows.push(E('p', { 'class': 'alert-message warning' }, _('The system package starts NetBird during installation. Stop and disable the managed service first using an independent connection.')));
+				else
+					rows.push(E('code', {}, pkgMgr === 'apk' ? 'apk add netbird' : 'opkg install netbird'));
+			}
 			self._opkgCheck = E('div', { 'style': 'margin:.5em 0' });
 			rows.push(self._opkgCheck);
 			var acts2 = [
@@ -627,7 +646,7 @@ return view.extend({
 	},
 
 	// 立即更新:从 GitHub 下载最新 release 写 netbird-release(空 url)。
-	updateLatest: function () { return this._runUpdate(''); },
+	updateLatest: function () { return this._confirmDownload('', ''); },
 
 	// 自定义下载:读 URL + 可选 SHA-256 实时值;后端下载后 ELF 头硬校验,填了 SHA-256 则额外硬校验。
 	download: function () {
@@ -642,21 +661,63 @@ return view.extend({
 			ui.addNotification(null, E('p', {}, _('Enter a valid checksum: md5 (32), sha1 (40), sha256 (64) or sha512 (128) hex characters.')), 'warning');
 			return;
 		}
-		// http:// 且未提供校验和:下载物会以 root 执行,镜像/中间人可替换 → 二次确认。
-		if (/^http:\/\//i.test(url) && !sha) {
-			ui.showModal(_('Insecure download'), [
-				E('p', {}, _('This is a plain http:// URL with no checksum. The downloaded file is executed as root, so a malicious mirror or a man-in-the-middle could run arbitrary code. Prefer https://, or paste a checksum above.')),
-				E('div', { 'class': 'right' }, [
-					E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
-					E('button', { 'class': 'btn cbi-button cbi-button-negative important', 'click': ui.createHandlerFn(self, '_runUpdateConfirmed', url, sha) }, _('Download anyway'))
-				])
-			]);
-			return;
-		}
-		return self._runUpdate(url, sha);
+		return self._confirmDownload(url, sha);
 	},
 
-	_runUpdateConfirmed: function (url, sha) { ui.hideModal(); return this._runUpdate(url, sha); },
+	_planContent: function (plan) {
+		if (!plan)
+			return [ E('p', {}, _('Storage plan is unavailable.')) ];
+		var self = this;
+		var names = {
+			noop: _('No binary change'), reuse: _('Reuse verified binary in place'),
+			package: _('Restore the package binary using the system package manager.'),
+			download: _('Download and stage a new binary'), replace: _('Stage a replacement before switching')
+		};
+		var reasons = {
+			size_unknown: _('The exact size is unknown. The download is limited and space is checked again before extraction.'),
+			filesystem_unknown: _('Available filesystem space could not be determined.'),
+			memory_unknown: _('Available memory could not be determined.'),
+			insufficient_space: _('Not enough space to stage the binary with the required reserve. Free space or reuse an existing verified binary.'),
+			package_reinstall: _('Restore the package binary using the system package manager.'),
+			unverified_binary: _('This executable has no matching trusted checksum.'),
+			path_not_managed: _('The current NetBird link is managed outside LuCI.'),
+			service_missing: _('Install the NetBird package and its service first.'),
+			download_required: _('A verified binary must be downloaded first.'),
+			rollback_unavailable: _('The running binary cannot be safely rolled back.')
+		};
+		var bytes = function (n) { return n == null ? _('Unknown') : self._fmtBytes(n); };
+		var content = [ E('p', {}, names[plan.action] || plan.action) ];
+		if (plan.action === 'download' || plan.action === 'replace') {
+			content.push(E('p', {}, _('Archive: %s. Estimated executable: %s.')
+				.format(bytes(plan.archive_bytes), bytes(plan.binary_estimate))));
+		}
+		var volumes = Object.values(plan.volumes || {});
+		if (volumes.length)
+			content.push(E('ul', {}, volumes.map(function (v) {
+				return E('li', {}, _('%s: %s available, %s additional at peak, %s reserved, %s short.')
+					.format(v.path, bytes(v.available), v.peak == null && v.estimated_peak != null
+						? _('estimated %s').format(bytes(v.estimated_peak)) : bytes(v.peak), bytes(v.reserve), bytes(v.deficit)));
+			})));
+		if (plan.reason)
+			content.push(E('p', {}, reasons[plan.reason] || plan.reason));
+		return content;
+	},
+
+	_confirmDownload: function (url, sha) {
+		var self = this;
+		var plan = self._bin && self._bin.plans && self._bin.plans[url ? 'custom_download' : 'download'];
+		var content = self._planContent(plan);
+		if (plan && plan.status !== 'blocked')
+			content.push(E('p', {}, _('A running NetBird connection may briefly drop during replacement.')));
+		var actions = [ E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')) ];
+		if (plan && plan.status !== 'blocked')
+			actions.push(' ', E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': function () {
+				ui.hideModal();
+				return self._runUpdate(url, sha);
+			} }, _('Download')));
+		content.push(E('div', { 'class': 'right' }, actions));
+		ui.showModal(_('Review binary installation'), content);
+	},
 
 	_runUpdate: function (url, sha) {
 		var self = this;
@@ -701,34 +762,56 @@ return view.extend({
 	switchSource: function (source) { return this._confirmSwitch(source, ''); },
 	switchCustom: function (version) { return this._confirmSwitch('custom', version); },
 
-	_confirmSwitch: function (source, version) {
-		var self = this;
-		var pkgMgr = pkgMgrName(self._bin || {});
-		var label = (source === 'custom') ? (srcLabel('custom') + ' v' + version) : srcLabel(source);
-		var extra = (source === 'opkg')
-			? E('p', { 'class': 'cbi-section-descr' }, _('If no local copy is kept, it will be fetched from the %s feed first.').format(pkgMgr))
-			: E('span', {});
-		ui.showModal(_('Switch binary source'), [
-			E('p', {}, _('Switch the active NetBird binary to %s? The NetBird service will restart briefly.').format(label)),
-			extra,
-			E('div', { 'class': 'right' }, [
-				E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')), ' ',
-				E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': function () { self._doSwitch(source, version); } }, _('Switch source'))
-			])
-		]);
+	verifyRelease: function () {
+		return this._verifyExisting('release', this._existingChecksum);
 	},
 
-	_doSwitch: function (source, version) {
+	verifyPackage: function () {
+		return this._verifyExisting('opkg', this._packageChecksum);
+	},
+
+	_verifyExisting: function (source, input) {
+		var sha = String(input && input.value || '').trim().toLowerCase();
+		if (!/^[0-9a-f]{64}$/.test(sha)) {
+			ui.addNotification(null, E('p', {}, _('Enter the trusted SHA-256 of the existing executable.')), 'warning');
+			return;
+		}
+		return this._confirmSwitch(source, '', sha);
+	},
+
+	_confirmSwitch: function (source, version, checksum) {
+		var self = this;
+		return L.resolveDefault(callBinaryInfo(false, version || '', checksum || '', source), {}).then(function (res) {
+			var plan = res.data && res.data.plans && res.data.plans[source];
+			var content = self._planContent(plan);
+
+			if (plan && plan.repair)
+				content.push(E('p', {}, _('Both services are enabled. The package service will be disabled and stopped if running.')));
+			if (plan && plan.status === 'ready' && plan.action !== 'noop')
+				content.push(E('p', {}, _('A running NetBird connection may briefly drop during replacement.')));
+			var actions = [ E('button', { 'class': 'btn', 'click': ui.hideModal }, _('Cancel')) ];
+			if (plan && plan.status === 'ready')
+				actions.push(' ', E('button', { 'class': 'btn cbi-button cbi-button-positive', 'click': function () {
+					return self._doSwitch(source, version, checksum, !!plan.repair);
+				} }, _('Switch source')));
+			content.push(E('div', { 'class': 'right' }, actions));
+			ui.showModal(_('Switch binary source'), content);
+		});
+	},
+
+	_doSwitch: function (source, version, checksum, repair) {
 		var self = this;
 		ui.hideModal();
 		ui.showModal(_('Switching binary source'), [
-			E('p', { 'class': 'spinning' }, _('Switching and restarting NetBird…'))
+			E('p', { 'class': 'spinning' }, repair ? _('Restore official client') : _('Switching and restarting NetBird…'))
 		]);
 		return L.resolveDefault(self._withRpcTimeout(180, function () {
-			return callSetSource(source, version || '');
+			return callSetSource(source, version || '', checksum || '', !!repair);
 		}), { ok: false }).then(function (res) {
 			ui.hideModal();
-			if (res && res.ok)
+			if (res && res.ok && repair)
+				ui.addNotification(null, E('p', {}, _('Package autostart disabled.')), 'info');
+			else if (res && res.ok)
 				ui.addNotification(null, E('p', {}, _('Active source is now %s (running v%s).').format(srcLabel(source), (res.data && res.data.running_version) || '?')), 'info');
 			else if (res && res.code === 'insufficient_space')
 				ui.addNotification(null, E('p', {}, _('Not enough storage space. Delete unused downloaded versions and try again.') + (res.message ? ' (' + res.message + ')' : '')), 'error');

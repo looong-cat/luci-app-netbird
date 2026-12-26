@@ -53,16 +53,7 @@ _bump_backoff() {
 	[ "$backoff" -gt "$MAX_INTERVAL" ] && backoff="$MAX_INTERVAL"
 }
 
-_resolve_bin() {
-	if command -v netbird >/dev/null 2>&1; then
-		command -v netbird
-		return 0
-	fi
-	for p in /usr/bin/netbird /usr/sbin/netbird; do
-		[ -x "$p" ] && { echo "$p"; return 0; }
-	done
-	return 1
-}
+
 
 _desired() {
 	uci -q get netbird.runtime.desired_connected 2>/dev/null
@@ -180,7 +171,23 @@ _maybe_restore_exit_node() {
 last_unknown=""   # 已记录过的"未识别状态"签名,同形态只记一次日志
 
 while :; do
-	bin="$(_resolve_bin 2>/dev/null)"
+	if [ -d /tmp/nb-binop.lock ] || [ -e /usr/share/netbird/bin/.transaction ]; then
+		_sleep "$INTERVAL"
+		continue
+	fi
+	daemon_pid="$(_nb_daemon_pid)"
+	if [ -z "$daemon_pid" ] && [ "$(_desired)" != 1 ]; then
+		verified_key=''
+		_sleep "$INTERVAL"
+		continue
+	fi
+	verified="$(NB_PREVIOUS="${verified_key:-}" NB_PID="$daemon_pid" ucode -e '
+		let paths = loadfile("/usr/share/rpcd/ucode/lib/paths.uc")();
+		let result = paths.running_binary(getenv("NB_PID"), getenv("NB_PREVIOUS"));
+		if (result) print(result);
+	' 2>/dev/null)"
+	verified_key="${verified#*:}"
+	bin="${verified%%:*}"
 	if [ -z "$bin" ]; then
 		_sleep "$INTERVAL"
 		continue
