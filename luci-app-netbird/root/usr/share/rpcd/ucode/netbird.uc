@@ -3,7 +3,7 @@
 // Canonical runtime path: /usr/share/rpcd/ucode/netbird.uc
 // Repo canonical source:  root/usr/share/rpcd/ucode/netbird.uc
 //
-// netbird.uc — rpcd 入口对象（注册 luci.netbird，31 methods = 13 read + 18 write）
+// netbird.uc — rpcd 入口对象（注册 luci.netbird）
 // ACL 合约源：root/usr/share/rpcd/acl.d/luci-app-netbird.json
 // 方法名必须与 ACL 一字不差（双向 diff 是 CI 闸门）。
 //
@@ -12,7 +12,7 @@
 //   - list_peers / list_networks / list_exit_nodes：非 running 返 err+code；running 返 data
 //   - get_logs：友好化（非 running 也 ok:true + 空 lines + state + note）
 //
-// 设置应用无独立 apply RPC（曾有 apply_settings，已删）：走标准 Save&Apply
+// 常规设置走标准 Save&Apply；fwmark_base 单独验证、确认和回滚。
 // （form.Map → UCI commit → procd reload trigger，见 init.d/netbird-settings）。
 // 已实装：do_up / do_down / do_reconnect / do_login / do_logout（认证 5 方法）；
 // 已实装：do_enable_and_start + setup_firewall_zone/forwarding（zone 直接绑定 netbird 设备，不建 network 接口）。
@@ -24,7 +24,7 @@
 // 路径走 NBLIB env override（默认 /usr/share/rpcd/ucode/lib）。
 // shebang 与 'use strict' 在 module 模式下都不允许，已删除。
 
-import { popen, access, open, unlink, lsdir, stat, mkdir } from 'fs';
+import { popen, access, open, unlink, lsdir, stat, lstat, mkdir, rmdir } from 'fs';
 import * as uci from 'uci';
 
 const _LIB = getenv('NBLIB') || '/usr/share/rpcd/ucode/lib';
@@ -34,6 +34,7 @@ let _envelope = loadfile(_LIB + '/envelope.uc')();
 let _sanitize = loadfile(_LIB + '/sanitize.uc')();
 let _state    = loadfile(_LIB + '/state.uc')();
 let _cli      = loadfile(_LIB + '/netbird_cli.uc')();
+let _fwmark   = loadfile(_LIB + '/fwmark.uc')();
 
 let shell_quote          = _shell.shell_quote;
 let _to                  = _shell.with_timeout;
@@ -1399,8 +1400,18 @@ function _binop_lock_stale() {
         return false;
     let owner = _read_small_text(_NB_BINOP_LOCK + '/owner');
     if (length(owner) > 0)
-        return !_pid_runs(owner, 'ucode') && !_pid_runs(owner, 'rpcd');
+        return !_pid_runs(owner, 'ucode') && !_pid_runs(owner, 'rpcd') &&
+            !_pid_runs(owner, '/etc/init.d/netbird-settings');
     return time() - st.mtime > 600;
+}
+
+function _fwmark_idle(fn) {
+    return function(req) {
+        let owner = _read_small_text(_NB_BINOP_LOCK + '/owner');
+        if (_pid_runs(owner, '/etc/init.d/netbird-settings'))
+            return err(CODE.CLI_ERROR, 'A firewall mark operation is in progress.');
+        return fn(req);
+    };
 }
 
 // _progress_download_cmd(fetcher,out,secs,total) — 包装实际下载器,每秒写状态文件并响应取消。
@@ -3129,6 +3140,52 @@ function _do_install_iface_backend(req) {
 }
 
 // _do_up(req) — do_up 方法主体（流程见方法表 do_up 注释）；do_reconnect 复用。
+function _fwmark_result(code) {
+    if (code == 2)
+        return err(CODE.FWMARK_RESTORED, 'The daemon could not apply the mark. The previous setting and service were restored.');
+    if (code == 3 || (code == 137 && uci.cursor().get('netbird', 'settings', 'fwmark_rollback')))
+        return err(CODE.FWMARK_RESTORE_FAILED, 'The firewall mark change failed and could not be fully rolled back. Check the router from the LAN.');
+    if (code == 4)
+        return err(CODE.FWMARK_CONNECTION_UNKNOWN, 'The current NetBird connection state is unknown. The mark was not changed.');
+    if (code == 5)
+        return err(CODE.FWMARK_VERIFICATION_FAILED, 'Policy routing or firewall rules could not be verified. No change was kept.');
+    if (code == 6)
+        return err(CODE.FWMARK_VERSION_UNKNOWN, 'The NetBird version could not be determined. The firewall mark was not changed.');
+    if (code == 7)
+        return err(CODE.FWMARK_INIT_UNKNOWN, 'The NetBird init script did not report a valid firewall mark. The setting was not changed.');
+    if (code == 8)
+        return err(CODE.INVALID_INPUT, 'The firewall mark base in UCI is invalid.');
+    if (code != 0)
+        return err(CODE.CLI_ERROR, 'The firewall mark base could not be saved. Check for pending settings or a binary update.');
+    return ok({ result: 'saved' });
+}
+
+function _start_fwmark_job(base) {
+    for (let name in lsdir('/tmp') || []) {
+        if (!match(name, /^nb-fwmark\.[a-zA-Z0-9]{6}$/))
+            continue;
+        let old = '/tmp/' + name;
+        let info = lstat(old);
+        if (!info || info.type != 'directory' || info.uid != 0 || time() - info.mtime <= 600)
+            continue;
+        unlink(old + '/next');
+        unlink(old + '/result');
+        rmdir(old);
+    }
+    let temp = _popen_simple('mktemp -d /tmp/nb-fwmark.XXXXXX 2>/dev/null');
+    let path = trim(temp.out);
+    if (temp.code != 0 || !match(path, /^\/tmp\/nb-fwmark\.[a-zA-Z0-9]{6}$/))
+        return _fwmark_result(1);
+    let q = shell_quote(path);
+    // Let recovery finish even if LuCI loses its HTTP connection during the restart.
+    let worker = _popen_simple('( NB_FWMARK_WAIT=36 NB_FWMARK_NONBLOCK=1 /etc/init.d/netbird-settings fwmark_set ' +
+        shell_quote(base) + '; rc=$?; printf "%s\\n" "$rc" > ' + q + '/next && mv ' + q +
+        '/next ' + q + '/result ) </dev/null >/dev/null 2>&1 & echo $!');
+    if (worker.code != 0 || !match(trim(worker.out), /^[0-9]+$/))
+        return _fwmark_result(1);
+    return ok({ result: 'running', job: substr(path, length('/tmp/nb-fwmark.')) });
+}
+
 function _do_up(req) {
     let a = (req != null && req.args != null) ? req.args : (req || {});
     let arg_url = (type(a.management_url) == 'string') ? a.management_url : '';
@@ -3154,6 +3211,17 @@ function _do_up(req) {
     let bin = resolve_netbird_bin();
     if (bin == null)
         return err(CODE.NOT_INSTALLED, 'The netbird binary is not installed.');
+
+    // A disconnected peer can defer an override or its removal until Connect.
+    let settings = uci.cursor().get_all('netbird', 'settings') || {};
+    if ((settings.fwmark_base || settings.fwmark_rollback || access('/var/run/netbird-fwmark.clear', 'f')) &&
+        access('/etc/init.d/netbird-settings', 'x')) {
+        let mark = _popen_simple('/etc/init.d/netbird-settings fwmark_apply 2>&1');
+        if (mark.code == 7 || mark.code == 8)
+            return _fwmark_result(mark.code);
+        if (mark.code != 0)
+            return err(CODE.CONNECT_FAILED, 'Could not apply the NetBird firewall mark base. Check the system log and try again.');
+    }
 
     // 分叉自愈：daemon 持有的 management URL 与本次期望不一致时，up 前先 down。
     // daemon 启动时可能从磁盘读入过期/默认 ManagementURL（如旧版本包写下的遗留
@@ -3427,10 +3495,58 @@ return {
             call: _safe(function() {
                 let c = uci.cursor();
                 let raw = c.get_all('netbird', 'settings') || {};
-                return ok(sanitize_settings(raw));
+                let settings = sanitize_settings(raw);
+                let result = _popen_simple('/etc/init.d/netbird-settings fwmark_status 2>/dev/null');
+                let status = result.code == 0 ? match(trim(result.out), /^(default|pending|running|verified|invalid|unsupported_init|unsupported_version|unknown)( (0x[0-9a-f]{8}))?$/) : null;
+                settings.fwmark_status = status ? status[1] : 'unknown';
+                settings.fwmark_configured_base = _fwmark.normalize(raw.fwmark_base || '');
+                settings.fwmark_running_base = status && status[3] ? status[3] : '';
+                settings.fwmark_verified_base = settings.fwmark_status == 'verified' ? settings.fwmark_running_base : '';
+                return ok(settings);
             }),
         },
 
+        preview_fwmark_base: {
+            args: { value: '' },
+            call: _safe(function(req) {
+                let base = _fwmark.normalize(req.args.value);
+                if (base == null)
+                    return err(CODE.INVALID_INPUT, 'Invalid firewall mark base.');
+                return ok(_fwmark.preview(base, function(family) {
+                    let cmd = family == 4 ? 'ip -4 rule show' : 'ip -6 rule show';
+                    return _popen_simple(_to(cmd + ' 2>/dev/null'));
+                }));
+            }),
+        },
+
+        set_fwmark_base: {
+            args: { value: '', background: false },
+            call: _safe(function(req) {
+                let base = _fwmark.normalize(req.args.value);
+                if (base == null)
+                    return err(CODE.INVALID_INPUT, 'Invalid firewall mark base.');
+                if (req.args.background === true)
+                    return _start_fwmark_job(base);
+                // Only the canonical value or the empty string reaches the shell.
+                let result = _popen_simple('/etc/init.d/netbird-settings fwmark_set ' + shell_quote(base) + ' 2>&1');
+                return _fwmark_result(result.code);
+            }),
+        },
+
+        get_fwmark_job: {
+            args: { job: '' },
+            call: _safe(function(req) {
+                let id = req.args.job;
+                if (type(id) != 'string' || !match(id, /^[a-zA-Z0-9]{6}$/))
+                    return err(CODE.INVALID_INPUT, 'Invalid firewall mark operation.');
+                let path = '/tmp/nb-fwmark.' + id;
+                let job = stat(path);
+                if (!job || time() - job.mtime > 180)
+                    return err(CODE.CLI_ERROR, 'Firewall mark operation status is unavailable.');
+                let result = _read_small_text(path + '/result');
+                return match(result, /^[0-9]+$/) ? _fwmark_result(int(result)) : ok({ result: 'running' });
+            }),
+        },
         // **任何态** ok:true；opkg 本地可用，不依赖 daemon
         get_package_versions: {
             args: {},
@@ -3552,14 +3668,14 @@ return {
         //   6. setup_key 局部变量用完置空；超时 → connect_failed。
         do_up: {
             args: { management_url: '', setup_key: '', caller: '' },
-            call: _safe(_do_up),
+            call: _safe(_fwmark_idle(_do_up)),
         },
 
         // do_down — 仅断开当前会话，保留认证（与 do_logout 语义区别）。
         // 幂等：本就断开也算成功（netbird down 在未连态退 0 或可忽略错误）。
         do_down: {
             args: {},
-            call: _safe(function() {
+            call: _safe(_fwmark_idle(function() {
                 let bin = resolve_netbird_bin();
                 if (bin == null)
                     return err(CODE.NOT_INSTALLED, 'The netbird binary is not installed.');
@@ -3570,21 +3686,21 @@ return {
                 _set_desired_connected(false);
                 _clear_runtime_error();
                 return ok({ connected: false });
-            }),
+            })),
         },
 
         // do_reconnect — 重新连接（down → up，沿用已有身份）；返回值同 do_up。
         // 与 do_down 不同：全程保持 desired_connected=1（「重连」表达的是保持连接的意图）。
         do_reconnect: {
             args: {},
-            call: _safe(_do_reconnect),
+            call: _safe(_fwmark_idle(_do_reconnect)),
         },
 
         // do_login — 仅认证不拉起连接（与 do_up 区别）。
         // args { management_url, setup_key } 同 do_up 瞬时处理；不轮询 connected（login 不建连）。
         do_login: {
             args: { management_url: '', setup_key: '' },
-            call: _safe(function(req) {
+            call: _safe(_fwmark_idle(function(req) {
                 let a = (req != null && req.args != null) ? req.args : (req || {});
                 let arg_url = (type(a.management_url) == 'string') ? a.management_url : '';
                 let setup_key = (type(a.setup_key) == 'string') ? a.setup_key : '';  // 瞬时
@@ -3634,7 +3750,7 @@ return {
                 return err(CODE.CONNECT_FAILED,
                     'Login failed before NetBird accepted the setup key.',
                     'Check the Logs tab for the last NetBird message, then try again.');
-            }),
+            })),
         },
 
         // do_logout — 完整登出：netbird down 后 netbird deregister（别名 logout）。
@@ -3649,7 +3765,7 @@ return {
         // 本分支是用户二次确认后的显式销毁动作,且删除前 daemon 已停,无一致性风险。
         do_logout: {
             args: { local_only: '' },
-            call: _safe(function(req) {
+            call: _safe(_fwmark_idle(function(req) {
                 let a = (req != null && req.args != null) ? req.args : (req || {});
                 let local_only = (type(a.local_only) == 'string' && a.local_only == '1');
 
@@ -3702,7 +3818,7 @@ return {
                 }
                 _clear_runtime_error();
                 return ok({ logged_out: true });
-            }),
+            })),
         },
 
         // do_enable_and_start — 启用并启动 daemon 写方法。
@@ -3715,7 +3831,7 @@ return {
         // 所有 init 子进程调用走 _run_init：白名单 + 5s timeout。
         do_enable_and_start: {
             args: {},
-            call: _safe(function() {
+            call: _safe(_fwmark_idle(function() {
                 let st = probe_state();
                 _ensure_helper_services();
 
@@ -3749,7 +3865,7 @@ return {
                 }
 
                 return err(CODE.START_FAILED, `post-start state: ${st2.status}`);
-            }),
+            })),
         },
         // OpenWRT 自动化（zone 直接绑定 netbird 设备，不建 network 接口）。幂等 named section,
         // 安全红线见各 _do_* 注释。注：zone 设备直绑设计已移除 setup_network（zone 直接 list device 绑定）。

@@ -29,6 +29,19 @@ USE_PROCD=1
 
 TAG="netbird-settings"
 NB_SERVICE="/etc/init.d/netbird"   # 上游 daemon 生命周期 init
+NB_BINOP_LOCK="/tmp/nb-binop.lock" # Shared with the binary update and switch RPCs.
+NB_FWMARK_CLEAR="/var/run/netbird-fwmark.clear"
+NB_FWMARK_OPTION="netbird.settings.fwmark_base"
+NB_FWMARK_ROLLBACK="netbird.settings.fwmark_rollback"
+extra_command "fwmark_status" "Show the state of the firewall mark base"
+extra_command "fwmark_apply" "Apply the firewall mark base before connecting"
+extra_command "fwmark_set" "Save and apply a validated firewall mark base"
+# rc.common loads procd and takes its lock before dispatching the action.
+# Background jobs must refuse contention before reaching that blocking call.
+if [ "${action:-}" = fwmark_set ] && [ "${NB_FWMARK_NONBLOCK:-0}" = 1 ]; then
+	exec 1000>"${IPKG_INSTROOT:-}/var/lock/procd_netbird-settings.lock"
+	flock -n 1000 || exit 1
+fi
 # 设置待应用标记(未登录时保存的设置、或全新安装/注销后首次登录前由后端落下;
 # 后端在登录成功后检查并补一次应用)。
 NB_SETTINGS_PENDING="/etc/netbird-settings.pending"
@@ -375,14 +388,495 @@ start_service() {
 	return 0
 }
 
+# NetBird starts at 99, after this init script. A power cut leaves the
+# last running base in the same UCI commit as the unverified candidate.
+boot() {
+	local previous rc=0
+	if previous="$(uci -q get "$NB_FWMARK_ROLLBACK")"; then
+		[ "$previous" != unset ] || previous=
+		_fwmark_valid_base "$previous" || return 1
+		procd_lock
+		_fwmark_lock || return 1
+		_fwmark_store "$previous" clear || rc=$?
+		_fwmark_unlock
+		if [ "$rc" != 0 ]; then
+			logger -t "$TAG" "could not recover an interrupted firewall mark change"
+			return "$rc"
+		fi
+	fi
+	start "$@"
+}
+
 # Save&Apply 改 /etc/config/netbird → procd 调本函数。
 service_triggers() {
 	procd_add_reload_trigger "netbird"
 }
 
+_fwmark_requested() {
+	local output
+	output="$(nb_run_bounded 3 "$NB_SERVICE" fwmark_base 2>/dev/null)" || return 7
+	case "$output" in
+		unset|invalid) printf '%s\n' "$output"; return ;;
+		0x*) if _fwmark_valid_base "$output"; then printf '%s\n' "$output"; return; fi ;;
+	esac
+	# Old rc.common scripts print their command list for an unknown action.
+	if printf '%s\n' "$output" | awk -v header="Syntax: $NB_SERVICE [command]" '
+		NR == 1 { syntax = ($0 == header) }
+		$0 == "Available commands:" { commands = 1 }
+		commands && $1 == "start" { service = 1 }
+		commands && $1 == "fwmark_base" { supported = 1 }
+		END { exit !(syntax && service && !supported) }
+	'; then
+		echo unsupported_init
+		return 0
+	fi
+	return 7
+}
+
+# Return only the mark from the running process. procd's configuration can
+# describe the replacement instance before the old process has stopped.
+_fwmark_running() {
+	local environment
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	environment="$(tr '\000' '\n' 2>/dev/null < "/proc/$1/environ")" || return 1
+	printf '%s\n' "$environment" | sed -n '/^NB_FWMARK_BASE=/{s///;p;q;}'
+}
+
+# 0 = supported, 1 = too old, 2 = unavailable.
+_fwmark_supported_version() {
+	local output
+	output="$(nb_run_bounded 3 "$1" version 2>/dev/null)" || return 2
+	printf '%s\n' "$output" | awk '
+		match($0, /^[[:space:]]*v?[0-9]+\.[0-9]+\.[0-9]+/) {
+			value = substr($0, RSTART, RLENGTH)
+			sub(/^[[:space:]]*v?/, "", value)
+			split(value, version, ".")
+			found = 1
+			exit !(version[1] > 0 || version[2] >= 78)
+		}
+		END { if (!found) exit 2 }
+	'
+}
+
+fwmark_status() {
+	local requested pid active bin compat=0
+	if uci -q get "$NB_FWMARK_ROLLBACK" >/dev/null; then
+		echo unknown
+		return
+	fi
+	requested="$(_fwmark_requested)" || { echo unknown; return; }
+	case "$requested" in
+		invalid|unsupported_init) echo "$requested"; return ;;
+	esac
+	pid="$(_nb_daemon_pid)"
+	if ! active="$(_fwmark_running "$pid")" && [ -n "$pid" ]; then
+		echo unknown
+		return
+	fi
+	if [ "$requested" != unset ] || [ -n "$active" ]; then
+		bin="$(_resolve_bin)" || { echo unknown; return; }
+		_fwmark_supported_version "$bin" || compat=$?
+		case "$compat" in
+			1) echo unsupported_version; return ;;
+			2) echo unknown; return ;;
+		esac
+	fi
+	case "$active" in
+		0x????????)
+			if [ "$active" = "$requested" ]; then
+				if _fwmark_verified "$bin" "$active"; then
+					printf 'verified %s\n' "$active"
+				else
+					printf 'running %s\n' "$active"
+				fi
+			else
+				printf 'pending %s\n' "$active"
+			fi
+			;;
+		*) if [ "$requested" = unset ]; then echo default; else echo pending; fi ;;
+	esac
+}
+
+# Print each NetBird policy rule's address family and mark. Match priority,
+# selector and table together because BusyBox ip omits the inversion flag.
+_fwmark_route_marks() {
+	local family rules
+	for family in -4 -6; do
+		if ! rules="$(nb_run_bounded 2 ip "$family" rule show 2>/dev/null)"; then
+			# IPv6 can be absent on builds that omit it from the kernel.
+			[ "$family" = -6 ] && [ ! -d /proc/sys/net/ipv6 ] && continue
+			return 1
+		fi
+		printf '%s\n' "$rules" | awk -v family="$family" '
+			$1 == "110:" && (($2 == "not" && $3 == "from" && $4 == "all") ||
+				($2 == "from" && $3 == "all")) && $(NF-1) == "lookup" &&
+				($NF == "netbird" || $NF == "7120") {
+				for (i = 3; i < NF; i++)
+					if ($i == "fwmark") {
+						mark = tolower($(i+1))
+						sub(/^0x0*/, "", mark)
+						sub(/\/0xffffffff$/, "", mark)
+						print family, mark
+					}
+			}
+		' || return 1
+	done
+}
+
+# 0 = old mark present, 1 = absent, 2 = verification failed.
+_fwmark_old_rule() {
+	local old="${1:-0x0001bd00}" marks="$2" family rules tables short found=1 rc
+	command -v nft >/dev/null 2>&1 || {
+		logger -t "$TAG" "mark verification requires nft"
+		return 2
+	}
+	short="$(printf '%s\n' "$old" | sed 's/^0x0*//')"
+	printf '%s\n' "$marks" | cut -d ' ' -f 2 | grep -Fxq "$short" && found=0
+	tables="$(nb_run_bounded 2 nft -n list tables 2>/dev/null)" || {
+		logger -t "$TAG" "could not list nftables tables"
+		return 2
+	}
+	for family in ip ip6; do
+		# A successful inventory can establish absence. A table-read failure
+		# after inventory cannot establish absence, even if the table vanished.
+		printf '%s\n' "$tables" | grep -Eq "^table $family netbird[[:space:]]*$" || continue
+		rules="$(nb_run_bounded 2 nft -n list table "$family" netbird 2>/dev/null)" || {
+			logger -t "$TAG" "could not read the NetBird $family nftables table"
+			return 2
+		}
+		rc=0
+		printf '%s\n' "$rules" | awk -v old="$old" '
+			function number(value, n, i) {
+				if (value ~ /^[0-9]+$/)
+					return value + 0
+				if (value !~ /^0x[0-9a-fA-F]+$/)
+					return -1
+				value = tolower(substr(value, 3))
+				for (i = 1; i <= length(value); i++)
+					n = n * 16 + index("0123456789abcdef", substr(value, i, 1)) - 1
+				return n
+			}
+			BEGIN { base = number(old) }
+			{
+				for (i = 1; i < NF - 1; i++) {
+					if (($i != "meta" && $i != "ct") || $(i+1) != "mark")
+						continue
+					j = i + 2
+					if ($j == "set" || $j == "==" || $j == "!=")
+						j++
+					mark = number($j)
+					if (mark >= base && mark < base + 256)
+						found = 1
+				}
+			}
+			END { if (found) exit 10 }
+		' || rc=$?
+		case "$rc" in 0) ;; 10) found=0 ;; *) return 2 ;; esac
+	done
+	return "$found"
+}
+
+_fwmark_rules_match() {
+	local short
+	short="$(printf '%s\n' "${1:-0x0001bd00}" | sed 's/^0x0*//')"
+	printf '%s\n' "$3" | awk -v expected="$short" -v families="$2" '
+		NF { if ($2 != expected) mismatch = 1; seen[$1] = 1 }
+		END {
+			count = split(families, required)
+			for (i = 1; i <= count; i++)
+				if (!(required[i] in seen)) mismatch = 1
+			exit (mismatch || !length(seen))
+		}
+	'
+}
+
+_fwmark_verified() {
+	local marks
+	[ "$(_fwmark_connection "$1")" = connected ] &&
+		marks="$(_fwmark_route_marks)" && _fwmark_rules_match "$2" "" "$marks"
+}
+
+# Apply and rollback both need the original families and a clean old mark.
+_fwmark_check_rules() {
+	local expected="$1" removed="$2" families="$3" marks rc=0
+	[ -n "$families" ] || [ "${expected:-0x0001bd00}" != "${removed:-0x0001bd00}" ] || return 0
+	marks="$(_fwmark_route_marks)" || {
+		logger -t "$TAG" "could not read IPv4/IPv6 policy rules"
+		return 2
+	}
+	if [ "${expected:-0x0001bd00}" != "${removed:-0x0001bd00}" ]; then
+		_fwmark_old_rule "$removed" "$marks" || rc=$?
+		case "$rc" in 0) return 1 ;; 2) return 2 ;; esac
+	fi
+	[ -z "$families" ] || _fwmark_rules_match "$expected" "$families" "$marks"
+}
+
+_fwmark_lock() {
+	mkdir -m 700 "$NB_BINOP_LOCK" 2>/dev/null || return 1
+	printf '%s\n' "$$" > "$NB_BINOP_LOCK/owner" || { _fwmark_unlock; return 1; }
+}
+
+_fwmark_unlock() {
+	rm -f "$NB_BINOP_LOCK/owner" "$NB_BINOP_LOCK/netbird"
+	rmdir "$NB_BINOP_LOCK"
+}
+
+_fwmark_store() {
+	local value="$1" journal="${2:-keep}" previous saved
+	# UCI commit also reads the default staging directory. Refuse to commit
+	# unrelated pending changes there and keep this transaction's delta private.
+	[ -z "$(uci -q changes netbird)" ] || return 1
+	rm -f "$NB_BINOP_LOCK/netbird" || return 1
+	previous="$(uci -q get "$NB_FWMARK_OPTION")" || previous=
+	saved="$(uci -q get "$NB_FWMARK_ROLLBACK")" || saved=
+	[ "$journal" != keep ] || journal="$saved"
+	[ "$journal" != clear ] || journal=
+	[ "$previous" != "$value" ] || [ "$saved" != "$journal" ] || return 0
+	if [ "$previous" != "$value" ]; then
+		if [ -n "$value" ]; then
+			uci -qt "$NB_BINOP_LOCK" set "$NB_FWMARK_OPTION=$value" || return 1
+		else
+			uci -qt "$NB_BINOP_LOCK" delete "$NB_FWMARK_OPTION" || return 1
+		fi
+	fi
+	if [ "$saved" != "$journal" ]; then
+		if [ -n "$journal" ]; then
+			uci -qt "$NB_BINOP_LOCK" set "$NB_FWMARK_ROLLBACK=$journal" || return 1
+		else
+			uci -qt "$NB_BINOP_LOCK" delete "$NB_FWMARK_ROLLBACK" || return 1
+		fi
+	fi
+	uci -qt "$NB_BINOP_LOCK" commit netbird
+}
+
+_fwmark_connection() {
+	local status
+	status="$(nb_run_bounded 2 "$1" status 2>/dev/null)" || { echo unknown; return; }
+	if printf '%s\n' "$status" | grep -qE '^[[:space:]]*Management: Connected([[:space:]]|$)'; then
+		echo connected
+	elif printf '%s\n' "$status" | grep -qiE '^[[:space:]]*(Management: Disconnected|Daemon status: (Idle|Needs ?Login|LoginFailed|SessionExpired))([[:space:]]|$)'; then
+		echo disconnected
+	else
+		echo unknown
+	fi
+}
+
+_fwmark_now() {
+	local uptime idle
+	read -r uptime idle < /proc/uptime || return 1
+	printf '%s\n' "${uptime%%.*}"
+}
+
+_fwmark_restart() (
+	local bin="$1" pid="$2" expected="$3" connection="$4" attempt observed state
+	local budget="$5" families="$6" removed="$7" remaining delay=1 deadline now down_sent=0 check
+	if [ -n "$pid" ]; then
+		nb_run_bounded 5 "$NB_SERVICE" stop >/dev/null 2>&1 || return 1
+		for attempt in 1 2 3 4 5 6; do
+			kill -0 "$pid" 2>/dev/null || break
+			sleep 1
+		done
+		kill -0 "$pid" 2>/dev/null && return 1
+	fi
+	nb_run_bounded 5 "$NB_SERVICE" start >/dev/null 2>&1 || return 1
+	now="$(_fwmark_now)" || return 1
+	deadline=$((now + budget))
+	while :; do
+		now="$(_fwmark_now)" || return 1
+		remaining=$((deadline - now))
+		[ "$remaining" -ge 2 ] || break
+		pid="$(_nb_daemon_pid)"
+		if observed="$(_fwmark_running "$pid")" && [ "$observed" = "$expected" ]; then
+			state="$(_fwmark_connection "$bin")"
+			if [ "$connection" = disconnected ] && [ "$state" != unknown ] && [ "$down_sent" = 0 ] && [ "$remaining" -ge 7 ]; then
+				# Stop any startup retries before accepting a disconnected state.
+				nb_run_bounded 5 "$bin" down >/dev/null 2>&1 || [ "$state" = disconnected ] || return 1
+				down_sent=1
+			elif [ "$state" = "$connection" ] &&
+				{ [ "$connection" != disconnected ] || [ "$down_sent" = 1 ]; }; then
+				check=0
+				_fwmark_check_rules "$expected" "$removed" "$families" || check=$?
+				[ "$check" != 2 ] || return 2
+				[ "$check" != 0 ] || return 0
+			fi
+		fi
+		now="$(_fwmark_now)" || return 1
+		remaining=$((deadline - now))
+		[ "$remaining" -gt "$delay" ] || break
+		sleep "$delay"
+		[ "$delay" -ge 4 ] || delay=$((delay + 1))
+	done
+	return 1
+)
+
+_fwmark_defer() {
+	[ -z "$interrupted" ] || return 1
+	# An empty UCI value still needs a restart if the running daemon has an override.
+	if [ -z "$requested" ] && [ -n "$active" ]; then
+		: > "$NB_FWMARK_CLEAR" || return 1
+	fi
+	_fwmark_store "$requested"
+}
+
+_fwmark_restore() {
+	local current
+	_fwmark_store "$active" || return 1
+	current="$(_nb_daemon_pid)"
+	if [ "$current" = "$pid" ] && [ "$(_fwmark_running "$current")" = "$active" ] &&
+		[ "$(_fwmark_connection "$bin")" = "$connection" ]; then
+		_fwmark_check_rules "$active" "$requested" "$families" || return 1
+	else
+		if [ -z "$current" ] && kill -0 "$pid" 2>/dev/null; then
+			current="$pid"
+		fi
+		_fwmark_restart "$bin" "$current" "$active" "$connection" "$budget" "$families" "$requested" || return 1
+	fi
+	_fwmark_store "$previous" clear
+}
+
+_fwmark_change() {
+	local bin="$1" pid="$2" active="$3" requested init_base previous connection marks families
+	local budget="${NB_FWMARK_WAIT:-10}" compat=0 check=0 failure=2
+	shift 3
+	[ "$pid" = "$(_nb_daemon_pid)" ] || return 4
+	! uci -q get "$NB_FWMARK_ROLLBACK" >/dev/null || return 3
+
+	init_base="$(_fwmark_requested)" || return $?
+	previous="$active"
+	if [ "$#" -eq 1 ]; then
+		requested="$1"
+		previous="$(uci -q get "$NB_FWMARK_OPTION")" || previous=
+		if [ -z "$pid" ] || [ "$active" = "$requested" ] ||
+			[ "$(uci -q get netbird.runtime.desired_connected)" = 0 ] ||
+			[ "$init_base" = unsupported_init ]; then
+			_fwmark_defer
+			return $?
+		fi
+	else
+		case "$init_base" in
+			unsupported_init) return 0 ;;
+			invalid) return 8 ;;
+			unset) requested= ;;
+			*) requested="$init_base" ;;
+		esac
+		# A stopped service will read its configured base on the next start.
+		[ -n "$pid" ] || return 0
+		if [ "$active" = "$requested" ]; then
+			[ -n "$active" ] || [ ! -e "$NB_FWMARK_CLEAR" ] || rm -f "$NB_FWMARK_CLEAR"
+			return $?
+		fi
+	fi
+	_fwmark_supported_version "$bin" || compat=$?
+	case "$compat" in
+		1)
+			[ "$#" -eq 1 ] || return 0
+			_fwmark_defer
+			return $?
+			;;
+		2) return 6 ;;
+	esac
+
+	connection="$(_fwmark_connection "$bin")"
+	if [ "$connection" = unknown ]; then
+		logger -t "$TAG" "cannot determine NetBird connection state; postponing firewall mark change"
+		return 4
+	fi
+	if [ "$#" -eq 1 ] && [ "$connection" = disconnected ]; then
+		_fwmark_defer
+		return $?
+	fi
+	marks="$(_fwmark_route_marks)" || return 5
+	if [ "${requested:-0x0001bd00}" != "${active:-0x0001bd00}" ]; then
+		_fwmark_old_rule "$active" "$marks" || check=$?
+		[ "$check" != 2 ] || return 5
+	fi
+	families=
+	if [ "$connection" = connected ]; then
+		families="$(printf '%s\n' "$marks" | awk 'NF && !seen[$1]++ { print $1 }')"
+	fi
+	[ "$connection" = "$(_fwmark_connection "$bin")" ] || return 4
+	[ -z "$interrupted" ] || return 1
+
+	# Publish the rollback base atomically with the candidate. Verify the journal
+	# even after a commit error, since the candidate may already be visible.
+	if _fwmark_store "$requested" "${active:-unset}"; then
+		if [ -z "$interrupted" ]; then
+			logger -t "$TAG" "firewall mark base changed; restarting netbird"
+			check=0
+			_fwmark_restart "$bin" "$pid" "$requested" "$connection" "$budget" "$families" "$active" || check=$?
+			[ "$check" != 2 ] || failure=5
+			if [ "$check" = 0 ] && [ -z "$interrupted" ] && _fwmark_store "$requested" clear; then
+				rm -f "$NB_FWMARK_CLEAR"
+				return 0
+			fi
+		fi
+	fi
+	uci -q get "$NB_FWMARK_ROLLBACK" >/dev/null || return 1
+
+	logger -t "$TAG" "firewall mark change failed; restoring the previous service and setting"
+	_fwmark_restore && return "$failure"
+	logger -t "$TAG" "could not fully restore the previous firewall mark state"
+	return 3
+}
+
+_sync_fwmark_base() {
+	local bin="$1" pid="$2" interrupted= rc=0 active= depends=1
+	! uci -q get "$NB_FWMARK_ROLLBACK" >/dev/null || return 3
+	if [ "$#" -eq 2 ] && [ -z "$(_get fwmark_base "")" ] && [ ! -e "$NB_FWMARK_CLEAR" ]; then
+		depends=0
+	fi
+	if [ -n "$pid" ]; then
+		if ! active="$(_fwmark_running "$pid")"; then
+			[ "$depends" = 0 ] && return 0
+			return 4
+		fi
+		_fwmark_valid_base "$active" || return 4
+	fi
+	[ "$depends" = 1 ] || [ -n "$active" ] || return 0
+
+	# Handle signals in the rc.common process itself. Let the bounded
+	# service operation finish before trying to start or stop it again.
+	trap 'interrupted=1' HUP INT TERM
+	if _fwmark_lock; then
+		shift 2
+		_fwmark_change "$bin" "$pid" "$active" "$@" || rc=$?
+		_fwmark_unlock
+	else
+		rc=1
+	fi
+	trap - HUP INT TERM
+	return "$rc"
+}
+
+_fwmark_valid_base() {
+	case "$1" in
+		'') return 0 ;;
+		0x00000000) return 1 ;;
+		0x??????00) printf '%s\n' "$1" | grep -qE '^0x[0-9a-f]{6}00$' ;;
+		*) return 1 ;;
+	esac
+}
+
+fwmark_set() {
+	[ "$#" -eq 1 ] && _fwmark_valid_base "$1" || return 1
+	procd_lock
+	local bin pid
+	bin="$(_resolve_bin)" || bin=
+	pid="$(_nb_daemon_pid)"
+	_sync_fwmark_base "$bin" "$pid" "$1"
+}
+
+fwmark_apply() {
+	procd_lock
+	local bin pid
+	bin="$(_resolve_bin)" || return 0
+	pid="$(_nb_daemon_pid)"
+	_sync_fwmark_base "$bin" "$pid"
+}
+
 # reload_service —— 应用入口（被 reload / Save&Apply 触发调用）。
 reload_service() {
-	local bin rc
+	local bin rc pid st desired
 
 	bin="$(_resolve_bin)" || {
 		echo "$TAG: netbird binary not found" >&2
@@ -402,10 +896,23 @@ reload_service() {
 		return 0
 	fi
 
-	# service_enabled=1：确保 daemon enable + running，再 apply up flags。
+	desired="$(uci -q get netbird.runtime.desired_connected 2>/dev/null)" || desired=
 	if [ -x "$NB_SERVICE" ]; then
-		"$NB_SERVICE" enabled >/dev/null 2>&1 || "$NB_SERVICE" enable >/dev/null 2>&1
-		"$NB_SERVICE" start >/dev/null 2>&1
+		pid="$(_nb_daemon_pid)"
+		# A daemon restart can auto-connect an existing identity. Apply a
+		# pending mark on the next explicit connection if the user disconnected.
+		if [ "$desired" != 0 ]; then
+			_sync_fwmark_base "$bin" "$pid" || {
+				logger -t "$TAG" "failed to apply firewall mark base"
+				return 1
+			}
+		fi
+		if ! "$NB_SERVICE" enabled >/dev/null 2>&1; then
+			"$NB_SERVICE" enable >/dev/null 2>&1
+			[ -n "$pid" ] || [ "$desired" = 0 ] || "$NB_SERVICE" start >/dev/null 2>&1
+		elif [ -z "$pid" ] && [ "$desired" != 0 ]; then
+			"$NB_SERVICE" start >/dev/null 2>&1
+		fi
 	fi
 
 	# 未登录时 netbird up 会进入 SSO 登录等待、不会自行返回;procd 的触发队列全局串行,
@@ -431,7 +938,7 @@ reload_service() {
 	# 登录失败后 daemon 可能显示 Disconnected 或 LoginFailed,和有身份但管理端故障时一样,状态分不出来;
 	# 这时执行 netbird up 又可能进入 SSO 等待。能区分的是连接意图:登录失败或手动断开时已清零,
 	# 有身份的断线仍是 1。意图为 0 且未连接时不发起连接;没有记录过意图时按原逻辑应用。
-	if [ "$(uci -q get netbird.runtime.desired_connected 2>/dev/null)" = "0" ] && \
+	if [ "$desired" = "0" ] && \
 		! printf '%s' "$st" | grep -q 'Management: Connected'; then
 		: > "$NB_SETTINGS_PENDING"
 		logger -t "$TAG" "not connected: settings saved; they are applied after the next successful connection"

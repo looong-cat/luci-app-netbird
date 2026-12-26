@@ -38,7 +38,16 @@ const CODE = { INVALID_INPUT: 'invalid_input', NOT_INSTALLED: 'not_installed', C
 const _NB_SETTINGS_APPLIED = '/nonexistent';
 function err(code, message, hint) { return { ok: false, code, message, hint }; }
 function ok(data) { return { ok: true, data }; }
-function access(path, mode) { return true; }
+let mark_settings = {}, mark_pending_clear = false, mark_applies = 0;
+let uci = { cursor: () => ({ get_all: () => mark_settings }) };
+function access(path, mode) {
+	return path == '/var/run/netbird-fwmark.clear' ? mark_pending_clear : true;
+}
+function _popen_simple(cmd) {
+	if (cmd != '/etc/init.d/netbird-settings fwmark_apply 2>&1') die(cmd);
+	mark_applies++;
+	return { code: 0 };
+}
 function _mark_settings_pending() {}
 function _resolve_mgmt_url(url) { return { ok: true, url: null }; }
 function _ensure_helper_services() {}
@@ -74,13 +83,13 @@ const BACKEND_CASES = [
 	{ name: '旧的连接拒绝不算本次失败', key: 'k', before: [REMOTE_REFUSED], after: [], want: NEUTRAL },
 	{ name: '本次连接拒绝归为管理端不可达', key: 'k', after: [REMOTE_REFUSED], want: UNREACHABLE },
 	{ name: 'CLI 连本地服务的报错不算管理端不可达', key: 'k', after: [], stdout: LOCAL_DIAL, code: 1, want: NEUTRAL },
-	{ name: '有效 key 的早期失败日志不影响成功', key: 'k', after: [NEW_KEY_ERROR], stdout: '', code: 0, connected: true, success: true },
+	{ name: '有效 key 的早期失败日志不影响成功', key: 'k', mark: '0x01000000', after: [NEW_KEY_ERROR], stdout: '', code: 0, connected: true, success: true },
 	{ name: '已有身份重连:本次连接拒绝', key: '', after: [REMOTE_REFUSED], want: UNREACHABLE, keepsDesired: true },
 	{ name: '已有身份重连:旧连接拒绝给中性结果', key: '', before: [REMOTE_REFUSED], after: [], want: NEUTRAL, keepsDesired: true },
 	{ name: 'watchdog 无新证据时不覆盖上次原因', key: '', caller: 'watchdog', after: [], want: NEUTRAL, keepsDesired: true, keepsSaved: true },
 	{ name: 'CLI 读本地服务断开不算管理端不可达', key: 'k', after: [], stdout: 'rpc error: code = Unavailable desc = error reading from server: EOF', code: 1, want: NEUTRAL },
 	{ name: 'CLI 等本地服务超时不算管理端不可达', key: 'k', after: [], stdout: 'rpc error: code = DeadlineExceeded desc = context deadline exceeded', code: 1, want: NEUTRAL },
-	{ name: '已有身份重连:成功', key: '', after: [], stdout: '', code: 0, connected: true, success: true },
+	{ name: '已有身份重连:成功', key: '', mark_pending_clear: true, after: [], stdout: '', code: 0, connected: true, success: true },
 	{ name: 'setup key 临时文件写不出时直接报原因', key: 'k', after: [], keyError: true,
 		want: 'Could not pass the setup key to NetBird', polls: 0 },
 ];
@@ -93,7 +102,11 @@ let cases = ${JSON.stringify(BACKEND_CASES)};
 for (let c in cases) {
 	logs = [ ...(c.before || []) ]; fresh = c.after || []; polls = 0; downs = 0; saved = ''; desired = null;
 	cli = { code: c.code, stdout: c.stdout, key_error: c.keyError }; connected = !!c.connected; status_text = null;
+	mark_settings = c.mark ? { fwmark_base: c.mark } : {};
+	mark_pending_clear = !!c.mark_pending_clear;
+	mark_applies = 0;
 	let r = _do_up({ args: { setup_key: c.key, caller: c.caller } });
+	if (mark_applies != ((c.mark || c.mark_pending_clear) ? 1 : 0)) die(c.name);
 	printf('%J\\n', { name: c.name, ok: r.ok, message: r.message, saved, polls, downs, desired });
 }
 `;
@@ -261,7 +274,7 @@ function runSettingsCases() {
 	let failed = 0;
 	try {
 		const file = path.join(dir, 'settings.sh');
-		fs.writeFileSync(file, init + `
+		fs.writeFileSync(file, 'extra_command() { :; }\n' + init + `
 NB_SERVICE=/nonexistent-netbird-test-service
 NB_SETTINGS_PENDING="$TEST_PENDING"
 NB_SETTINGS_APPLIED="$TEST_APPLIED"
@@ -315,7 +328,7 @@ esac
 exit 0
 `, { mode: 0o755 });
 		const file = path.join(dir, 'settings.sh');
-		fs.writeFileSync(file, init + `
+		fs.writeFileSync(file, 'extra_command() { :; }\n' + init + `
 NB_RUN_TEST=1
 uci() { case "$*" in *rosenpass_enabled|*rosenpass_permissive) printf 1 ;; esac; }
 logger() { :; }
@@ -468,7 +481,7 @@ shift
 exec "$@"
 `, { mode: 0o755 });
 		const file = path.join(dir, 'settings.sh');
-		fs.writeFileSync(file, init + `
+		fs.writeFileSync(file, 'extra_command() { :; }\n' + init + `
 NB_SETTINGS_APPLIED="$TEST_APPLIED"
 uci() { case "$*" in *preshared_key) printf '%s' "$TEST_PSK" ;; esac; }
 logger() { :; }

@@ -10,6 +10,8 @@
 					"list_networks",
 					"get_package_versions",
 					"get_settings",
+				"preview_fwmark_base",
+				"get_fwmark_job",
 					"get_connection_info",
 					"get_automation_status",
 					"get_binary_info",
@@ -25,6 +27,7 @@
 			"ubus": {
 				"luci.netbird": [
 					"do_up",
+				"set_fwmark_base",
 					"do_down",
 					"do_reconnect",
 					"do_login",

@@ -66,13 +66,151 @@ var PresharedKey = form.Value.extend({
 });
 
 var callAuthInfo = rpc.declare({ object: 'luci.netbird', method: 'get_auth_info' });
+var callSettings = rpc.declare({ object: 'luci.netbird', method: 'get_settings' });
+var previewFirewallMark = rpc.declare({ object: 'luci.netbird', method: 'preview_fwmark_base', params: ['value'] });
+var setFirewallMark = rpc.declare({ object: 'luci.netbird', method: 'set_fwmark_base', params: ['value', 'background'] });
+var getFirewallMarkJob = rpc.declare({ object: 'luci.netbird', method: 'get_fwmark_job', params: ['job'] });
+
+function firewallMarkBase(value) {
+	value = (value || '').trim();
+	if (!value)
+		return '';
+	if (!/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(value))
+		return null;
+	var base = Number(value);
+	if (base < 256 || base > 0xffffff00 || base % 256 !== 0)
+		return null;
+	return '0x' + ('0000000' + base.toString(16)).slice(-8);
+}
+
+function firewallMarkStatus(settings) {
+	var active = settings.fwmark_running_base;
+	switch (settings.fwmark_status) {
+	case 'verified':
+		return _('%s · verified by routing rule').format(settings.fwmark_verified_base);
+	case 'running':
+		return _('NetBird received %s. Not verified by ip rule.').format(active);
+	case 'pending':
+		return active
+			? _('Saved. Current value is %s.').format(active)
+			: _('Saved, not yet applied.');
+	case 'invalid':
+		return _('Invalid fwmark base in UCI.');
+	case 'unsupported_init':
+		return _('The init script lacks fwmark support.');
+	case 'unsupported_version':
+		return _('Requires NetBird 0.78.0 or later.');
+	case 'default':
+		return _('Default');
+	default:
+		return _('Status unknown');
+	}
+}
+
+function waitForFirewallMark(reply) {
+	if (!reply.ok || reply.data.result !== 'running')
+		return Promise.resolve(reply);
+	var job = reply.data.job, deadline = Date.now() + 150000;
+	function poll() {
+		if (Date.now() >= deadline)
+			throw new Error(_('Result unknown. Reopen Settings after reconnecting.'));
+		return new Promise(function (resolve) {
+			window.setTimeout(resolve, 2000);
+		}).then(function () {
+			return L.resolveDefault(getFirewallMarkJob(job), null);
+		}).then(function (state) {
+			if (state && !state.ok && state.code === 'cli_error' &&
+				state.message === 'Firewall mark operation status is unavailable.')
+				throw new Error(_('Result unknown. Reopen Settings after reconnecting.'));
+			return !state || (state.ok && state.data.result === 'running') ? poll() : state;
+		});
+	}
+	return poll();
+}
+
+function confirmFirewallMark(value, refresh) {
+	return L.resolveDefault(previewFirewallMark(value), null).then(function (reply) {
+		if (!reply || !reply.ok)
+			throw new Error(_('Could not check the fwmark base.'));
+		var details = reply.data;
+		var content = [
+			E('p', {}, _('Range %s–%s. You may briefly lose connection.').format(details.first, details.last))
+		];
+		if (details.conflicts.length) {
+			content.push(E('p', {}, _('Possible routing rule matches')));
+			content.push(E('ul', {}, details.conflicts.map(function (rule) {
+				return E('li', {}, _('IPv%d · priority %s · mark %s/%s').format(rule.family, rule.priority, rule.mark, rule.mask));
+			})));
+		} else if (details.scanned === 2) {
+			content.push(E('p', {}, _('No matches in the rules checked.')));
+		}
+		if (details.scanned === 0)
+			content.push(E('p', {}, _('Could not read routing rules.')));
+		else if (details.scanned === 1)
+			content.push(E('p', {}, _('Only some rules were checked.')));
+		content.push(E('details', {}, [
+			E('summary', {}, _('What is checked')),
+			E('p', {}, _('Checks ip rule output. Inversion may be hidden. Firewall rules are not checked.'))
+		]));
+		var title = _('Change fwmark base?');
+		var actions = E('div', { 'class': 'right' }, [
+			E('button', { 'class': 'btn cbi-button', 'click': ui.hideModal }, _('Cancel')),
+			' ',
+			E('button', {
+				'class': 'btn cbi-button cbi-button-positive',
+				'click': ui.createHandlerFn(null, function () {
+					ui.showModal(title, content.concat(
+						E('p', { 'class': 'spinning', 'role': 'status' }, _('Applying changes…'))));
+					return L.resolveDefault(setFirewallMark(value, true), null).then(function (reply) {
+						if (!reply)
+							throw new Error(_('Result unknown. Reopen Settings after reconnecting.'));
+						return waitForFirewallMark(reply);
+					}).then(function (reply) {
+						ui.hideModal();
+						var result = reply.ok ? reply.data.result : reply.code;
+						return refresh(result === 'saved' ? details.base : null).then(function () {
+							switch (result) {
+							case 'saved':
+								return;
+							case 'fwmark_restored':
+								throw new Error(_('Change failed. Previous settings and service state restored.'));
+							case 'fwmark_restore_failed':
+								throw new Error(_('Rollback incomplete. Check the router over LAN.'));
+							case 'fwmark_connection_unknown':
+								throw new Error(_('Connection status unknown. Setting unchanged.'));
+							case 'fwmark_version_unknown':
+								throw new Error(_('NetBird version unknown. Setting unchanged.'));
+							case 'fwmark_init_unknown':
+								throw new Error(_('Could not read fwmark from the init script. Setting unchanged.'));
+							case 'verification_failed':
+								throw new Error(_('Rule verification failed. Change not saved.'));
+							default:
+								throw new Error(_('Could not save the fwmark base.'));
+							}
+						});
+					}).catch(function (error) {
+						ui.hideModal();
+						ui.addNotification(null, E('p', {}, error.message));
+					});
+				})
+			}, _('Apply'))
+		]);
+		ui.showModal(title, content.concat(actions));
+	}).catch(function (error) {
+		ui.addNotification(null, E('p', {}, error.message));
+	});
+}
 
 return view.extend({
-	render: function () {
+	load: function () {
+		return Promise.all([L.resolveDefault(callAuthInfo(), {}), L.resolveDefault(callSettings(), {})]);
+	},
+
+	render: function (data) {
 		var m, s, o;
 
 		m = new form.Map('netbird', _('NetBird') + ' — ' + _('Settings'),
-			_('Connection and behavior settings applied via "netbird up". Forward semantics: a checked box enables the feature.'));
+			_('Configure the NetBird daemon and connection settings.'));
 
 		s = m.section(form.NamedSection, 'settings', 'netbird');
 		s.addremove = false;
@@ -259,20 +397,56 @@ return view.extend({
 		o.default = '0';
 		o.rmempty = false;
 
+		s.tab('advanced', _('Advanced'));
+
+		o = s.taboption('advanced', form.Value, 'fwmark_base', _('Fwmark base'),
+			_('Apply separately. Clear to reset.'));
+		var markField = o;
+		var savedMark;
+		var markState = E('span', { 'role': 'status' }, firewallMarkStatus(data[1].ok ? data[1].data : {}));
+		o.placeholder = '0x0001bd00';
+		o.rmempty = true;
+		o.cfgvalue = function (section_id) {
+			return savedMark != null ? savedMark : uci.get('netbird', section_id, 'fwmark_base');
+		};
+		// This field uses the validated RPC transaction, outside the generic UCI form.
+		o.write = o.remove = function () {};
+
+		o = s.taboption('advanced', form.DummyValue, '_fwmark_status', _('Status'));
+		o.renderWidget = function () { return markState; };
+
+		o = s.taboption('advanced', form.Button, '_apply_fwmark');
+		o.inputtitle = _('Review and apply…');
+		o.inputstyle = 'apply';
+		o.onclick = function (ev, section_id) {
+			var value = markField.formvalue(section_id) || '';
+			if (firewallMarkBase(value) === null) {
+				ui.addNotification(null, E('p', {}, _('Enter a multiple of 256 from 256 to 0xffffff00, e.g. 0x01000000.')));
+				return;
+			}
+			return confirmFirewallMark(value, function (base) {
+				if (base != null) {
+					savedMark = base;
+					markField.getUIElement(section_id).setValue(base);
+				}
+				return L.resolveDefault(callSettings(), {}).then(function (reply) {
+					markState.textContent = firewallMarkStatus(reply.ok ? reply.data : {});
+				});
+			});
+		};
+
 		// 标准 Save & Apply（form.Map 默认页脚「保存并应用/保存/复位」）会写 UCI → commit
 		// → 经 procd reload trigger 自动应用（netbird-settings service_triggers 注册
 		// procd_add_reload_trigger "netbird"，见 build-and-test §7）。无自定义 apply 按钮。
 		// 未连接时保存的设置要等下次连接成功才应用,在这里说明,避免以为已经生效。
-		return Promise.all([
-			m.render(),
-			L.resolveDefault(callAuthInfo(), {})
-		]).then(function (res) {
-			if (!(res[1] && res[1].ok && res[1].data && res[1].data.settings_pending))
-				return res[0];
+		return m.render().then(function (node) {
+			var auth = data[0];
+			if (!(auth.ok && auth.data && auth.data.settings_pending))
+				return node;
 			return E('div', {}, [
 				E('div', { 'class': 'alert-message warning' },
 					_('Saved settings are not active yet. They will be applied the next time NetBird connects.')),
-				res[0]
+				node
 			]);
 		});
 	}
