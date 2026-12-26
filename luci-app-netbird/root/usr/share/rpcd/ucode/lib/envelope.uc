@@ -30,6 +30,12 @@ const CODE = {
     // 写操作系（当前仅 do_enable_and_start 用）
     ENABLE_FAILED:     'enable_failed',
     START_FAILED:      'start_failed',
+    FWMARK_RESTORED:   'fwmark_restored',
+    FWMARK_RESTORE_FAILED: 'fwmark_restore_failed',
+    FWMARK_INIT_UNKNOWN: 'fwmark_init_unknown',
+    FWMARK_VERSION_UNKNOWN: 'fwmark_version_unknown',
+    FWMARK_CONNECTION_UNKNOWN: 'fwmark_connection_unknown',
+    FWMARK_VERIFICATION_FAILED: 'verification_failed',
     ALREADY_RUNNING:   'already_running',
     // 认证系（do_up/do_login 连接超时）
     CONNECT_FAILED:    'connect_failed',

@@ -1691,3 +1691,126 @@ msgstr ""
 
 msgid "The download tool built into this router cannot read the responses from GitHub, so the official release cannot be downloaded. Install curl with \"apk update && apk add curl\", then try again."
 msgstr ""
+
+msgid "Configure the NetBird daemon and connection settings."
+msgstr ""
+
+msgid "Advanced"
+msgstr ""
+
+msgid "Choose a base that avoids conflicts with other routing rules. A change can briefly interrupt the connection. Clear the field to use the NetBird default."
+msgstr ""
+
+msgid "Active firewall mark base: %s"
+msgstr ""
+
+msgid "Could not apply the NetBird firewall mark base. Check the system log and try again."
+msgstr ""
+
+msgid "Use Apply firewall mark to save this field. Clear it to use the NetBird default."
+msgstr ""
+
+msgid "This check covers current policy routing rules. Firewall rules may assign other marks."
+msgstr ""
+
+msgid "The firewall mark base could not be saved."
+msgstr ""
+
+msgid "Fwmark base"
+msgstr ""
+
+msgid "Apply separately. Clear to reset."
+msgstr ""
+
+msgid "Review and apply…"
+msgstr ""
+
+msgid "Default"
+msgstr ""
+
+msgid "%s · verified by routing rule"
+msgstr ""
+
+msgid "NetBird received %s. Not verified by ip rule."
+msgstr ""
+
+msgid "Saved. Current value is %s."
+msgstr ""
+
+msgid "Saved, not yet applied."
+msgstr ""
+
+msgid "Invalid fwmark base in UCI."
+msgstr ""
+
+msgid "The init script lacks fwmark support."
+msgstr ""
+
+msgid "Requires NetBird 0.78.0 or later."
+msgstr ""
+
+msgid "Status unknown"
+msgstr ""
+
+msgid "Enter a multiple of 256 from 256 to 0xffffff00, e.g. 0x01000000."
+msgstr ""
+
+msgid "Could not check the fwmark base."
+msgstr ""
+
+msgid "Change fwmark base?"
+msgstr ""
+
+msgid "Range %s–%s. You may briefly lose connection."
+msgstr ""
+
+msgid "Possible routing rule matches"
+msgstr ""
+
+msgid "IPv%d · priority %s · mark %s/%s"
+msgstr ""
+
+msgid "No matches in the rules checked."
+msgstr ""
+
+msgid "Only some rules were checked."
+msgstr ""
+
+msgid "Could not read routing rules."
+msgstr ""
+
+msgid "What is checked"
+msgstr ""
+
+msgid "Checks ip rule output. Inversion may be hidden. Firewall rules are not checked."
+msgstr ""
+
+msgid "Apply"
+msgstr ""
+
+msgid "Applying changes…"
+msgstr ""
+
+msgid "Result unknown. Reopen Settings after reconnecting."
+msgstr ""
+
+msgid "Change failed. Previous settings and service state restored."
+msgstr ""
+
+msgid "Rollback incomplete. Check the router over LAN."
+msgstr ""
+
+msgid "Connection status unknown. Setting unchanged."
+msgstr ""
+
+msgid "NetBird version unknown. Setting unchanged."
+msgstr ""
+
+msgid "Could not read fwmark from the init script. Setting unchanged."
+msgstr ""
+
+msgid "Rule verification failed. Change not saved."
+msgstr ""
+
+msgid "Could not save the fwmark base."
+msgstr ""

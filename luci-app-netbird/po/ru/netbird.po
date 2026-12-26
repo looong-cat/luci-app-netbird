@@ -1,0 +1,112 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "Advanced"
+msgstr "Дополнительно"
+
+msgid "Fwmark base"
+msgstr "База fwmark"
+
+msgid "Apply separately. Clear to reset."
+msgstr "Применяется отдельно. Очистите поле для сброса."
+
+msgid "Review and apply…"
+msgstr "Проверить и применить…"
+
+msgid "Status"
+msgstr "Состояние"
+
+msgid "Default"
+msgstr "По умолчанию"
+
+msgid "%s · verified by routing rule"
+msgstr "%s · подтверждено правилом маршрутизации"
+
+msgid "NetBird received %s. Not verified by ip rule."
+msgstr "NetBird получил %s. Подтверждения по ip rule нет."
+
+msgid "Saved. Current value is %s."
+msgstr "Сохранено. Сейчас действует %s."
+
+msgid "Saved, not yet applied."
+msgstr "Сохранено, ещё не применено."
+
+msgid "Invalid fwmark base in UCI."
+msgstr "Неверная база fwmark в UCI."
+
+msgid "The init script lacks fwmark support."
+msgstr "Скрипт запуска не поддерживает fwmark."
+
+msgid "Requires NetBird 0.78.0 or later."
+msgstr "Требуется NetBird 0.78.0 или новее."
+
+msgid "Status unknown"
+msgstr "Статус неизвестен"
+
+msgid "Enter a multiple of 256 from 256 to 0xffffff00, e.g. 0x01000000."
+msgstr "Укажите число от 256 до 0xffffff00, кратное 256. Например, 0x01000000."
+
+msgid "Could not check the fwmark base."
+msgstr "Не удалось проверить базу fwmark."
+
+msgid "Change fwmark base?"
+msgstr "Изменить базу fwmark?"
+
+msgid "Range %s–%s. You may briefly lose connection."
+msgstr "Диапазон %s–%s. Связь может ненадолго прерваться."
+
+msgid "Possible routing rule matches"
+msgstr "Возможные совпадения с правилами маршрутизации"
+
+msgid "IPv%d · priority %s · mark %s/%s"
+msgstr "IPv%d · приоритет %s · метка %s/%s"
+
+msgid "No matches in the rules checked."
+msgstr "В проверенных правилах совпадений нет."
+
+msgid "Only some rules were checked."
+msgstr "Проверена только часть правил."
+
+msgid "Could not read routing rules."
+msgstr "Не удалось прочитать правила маршрутизации."
+
+msgid "What is checked"
+msgstr "Что проверено"
+
+msgid "Checks ip rule output. Inversion may be hidden. Firewall rules are not checked."
+msgstr "Проверяются правила ip rule. Инверсия может не отображаться. Правила firewall не проверяются."
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Apply"
+msgstr "Применить"
+
+msgid "Applying changes…"
+msgstr "Применяем настройку…"
+
+msgid "Result unknown. Reopen Settings after reconnecting."
+msgstr "Результат неизвестен. После восстановления связи откройте настройки снова."
+
+msgid "Change failed. Previous settings and service state restored."
+msgstr "Изменение не применено. Прежние настройки и состояние службы восстановлены."
+
+msgid "Rollback incomplete. Check the router over LAN."
+msgstr "Откат не завершён. Проверьте роутер через LAN."
+
+msgid "Connection status unknown. Setting unchanged."
+msgstr "Статус подключения неизвестен. Настройка не изменена."
+
+msgid "NetBird version unknown. Setting unchanged."
+msgstr "Версия NetBird неизвестна. Настройка не изменена."
+
+msgid "Could not read fwmark from the init script. Setting unchanged."
+msgstr "Не удалось прочитать fwmark из скрипта запуска. Настройка не изменена."
+
+msgid "Rule verification failed. Change not saved."
+msgstr "Не удалось проверить правила. Изменение не сохранено."
+
+msgid "Could not save the fwmark base."
+msgstr "Не удалось сохранить базу fwmark."
