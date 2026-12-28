@@ -53,16 +53,7 @@ _bump_backoff() {
 	[ "$backoff" -gt "$MAX_INTERVAL" ] && backoff="$MAX_INTERVAL"
 }
 
-_resolve_bin() {
-	if command -v netbird >/dev/null 2>&1; then
-		command -v netbird
-		return 0
-	fi
-	for p in /usr/bin/netbird /usr/sbin/netbird; do
-		[ -x "$p" ] && { echo "$p"; return 0; }
-	done
-	return 1
-}
+
 
 _desired() {
 	uci -q get netbird.runtime.desired_connected 2>/dev/null
@@ -179,11 +170,76 @@ _maybe_restore_exit_node() {
 
 last_unknown=""   # 已记录过的"未识别状态"签名,同形态只记一次日志
 
+# The existing watchdog owns the retry cadence. Keep the attempt count across
+# procd respawns, but never carry it across a reboot.
+_asu_route() {
+	awk '$2 == "00000000" && $8 == "00000000" { ok=1 } END { exit !ok }' /proc/net/route 2>/dev/null ||
+		awk '$1 ~ /^0+$/ && $2 == "00" && $NF != "lo" { ok=1 } END { exit !ok }' /proc/net/ipv6_route 2>/dev/null
+}
+
+_asu_retry() {
+	local status attempts
+	[ -f /var/run/netbird-asu ] || return 0
+	read -r status </var/run/netbird-asu || :
+	case "$status" in waiting|download) ;; *) return 0 ;; esac
+	[ "$(_desired)" = 1 ] || return 0
+	[ "$(uci -q get netbird.settings.service_enabled)" = 1 ] || return 0
+	[ "$(date +%s)" -ge 1735689600 ] || return 0
+	[ -z "${asu_worker:-}" ] || ! kill -0 "$asu_worker" 2>/dev/null || return 0
+	attempts=0
+	if [ -f /var/run/netbird-asu.attempts ]; then
+		read -r attempts </var/run/netbird-asu.attempts || return 0
+	fi
+	case "$attempts" in 0|1|2) ;; *) return 0 ;; esac
+	(
+		_asu_route || exit 0
+		nb_run_bounded 6 nslookup api.github.com >/dev/null 2>&1 || exit 0
+		echo "$((attempts+1))" >/var/run/netbird-asu.attempts
+		NB_ASU_DOWNLOAD=1 ucode -e 'loadfile("/usr/share/rpcd/ucode/netbird.uc")();' >/dev/null 2>&1
+	) &
+	asu_worker=$!
+}
+
 while :; do
-	bin="$(_resolve_bin 2>/dev/null)"
+	if [ -d /tmp/nb-binop.lock ] || [ -e /usr/share/netbird/bin/.transaction ]; then
+		_sleep "$INTERVAL"
+		continue
+	fi
+	if [ -f /var/run/netbird-asu ]; then
+		case "$(cat /var/run/netbird-asu)" in
+			profile|unavailable|service)
+				if [ ! -f /var/run/netbird-asu-stock ]; then
+					_sleep "$INTERVAL"
+					continue
+				fi
+				;;
+		esac
+		_asu_retry
+	fi
+	daemon_pid="$(_nb_daemon_pid)"
+	if [ -z "$daemon_pid" ] && [ "$(_desired)" != 1 ]; then
+		verified_key=''
+		_sleep "$INTERVAL"
+		continue
+	fi
+	verified="$(NB_PREVIOUS="${verified_key:-}" NB_PID="$daemon_pid" ucode -e '
+		let paths = loadfile("/usr/share/rpcd/ucode/lib/paths.uc")();
+		let result = paths.running_binary(getenv("NB_PID"), getenv("NB_PREVIOUS"));
+		if (result) print(result);
+	' 2>/dev/null)"
+	verified_key="${verified#*:}"
+	bin="${verified%%:*}"
 	if [ -z "$bin" ]; then
 		_sleep "$INTERVAL"
 		continue
+	fi
+
+	# Remember only a version and layout, never a copy of the peer.
+	if [ -n "$daemon_pid" ] && [ "${asu_pid:-}" != "$daemon_pid" ]; then
+		NB_ASU_RECORD=1 ucode -e '
+			let r = loadfile("/usr/share/rpcd/ucode/netbird.uc")();
+			exit(r.ok ? 0 : 1);
+		' >/dev/null 2>&1 && asu_pid="$daemon_pid"
 	fi
 
 	# 状态采样:JSON 优先。NeedsLogin/LoginFailed/SessionExpired 三态下 status 的
@@ -254,7 +310,7 @@ while :; do
 			if [ -n "$ds" ] || { [ -n "$raw" ] && ! _is_transient_disconnect "$raw"; }; then
 				sig="${ds:-$(printf '%s\n' "$raw" | sed -n 1p)}"
 				if [ "$sig" != "$last_unknown" ]; then
-					_log "unrecognized status (retrying anyway): $sig"
+					_log "unrecognized status; retrying"
 					last_unknown="$sig"
 				fi
 			fi

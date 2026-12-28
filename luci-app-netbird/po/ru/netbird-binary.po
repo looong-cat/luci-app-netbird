@@ -1,0 +1,331 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%s: %s available, %s additional at peak, %s reserved, %s short."
+msgstr "%s: доступно %s, дополнительно на пике %s, резерв %s, не хватает %s."
+
+msgid "A running NetBird connection may briefly drop during replacement."
+msgstr "Подключение NetBird может ненадолго прерваться при замене."
+
+msgid "A verified binary must be downloaded first."
+msgstr "Сначала скачайте проверенный бинарник."
+
+msgid "Available filesystem space could not be determined."
+msgstr "Не удалось определить свободное место на файловой системе."
+
+msgid "Available memory could not be determined."
+msgstr "Не удалось определить объём доступной памяти."
+
+msgid "Download and stage a new binary"
+msgstr "Скачать и подготовить новый бинарник"
+
+msgid "Enter the trusted SHA-256 of the existing executable."
+msgstr "Укажите доверенную сумму SHA-256 существующего бинарника."
+
+msgid "Install the NetBird package and its service first."
+msgstr "Сначала установите пакет NetBird и его службу."
+
+msgid "No binary change"
+msgstr "Бинарник останется прежним"
+
+msgid "No verified package binary is available locally. Restore the netbird package with %s."
+msgstr "На устройстве нет проверенного бинарника из пакета. Восстановите пакет netbird через %s."
+
+msgid "Not enough space to stage the binary with the required reserve. Free space or reuse an existing verified binary."
+msgstr "Не хватает места для подготовки бинарника с учётом резерва. Освободите место или используйте уже проверенный бинарник."
+
+msgid "Restore the package binary using the system package manager."
+msgstr "Восстановите бинарник из пакета через системный менеджер пакетов."
+
+msgid "Reuse verified binary in place"
+msgstr "Использовать проверенный бинарник на месте"
+
+msgid "Review binary installation"
+msgstr "Проверить план установки"
+
+msgid "Stage a replacement before switching"
+msgstr "Подготовить замену перед переключением"
+
+msgid "Storage plan is unavailable."
+msgstr "Расчёт места недоступен."
+
+msgid "The current NetBird link is managed outside LuCI."
+msgstr "Текущая ссылка NetBird управляется вне LuCI."
+
+msgid "The exact size is unknown. The download is limited and space is checked again before extraction."
+msgstr "Точный размер неизвестен. Объём загрузки ограничен. Перед распаковкой место проверяется снова."
+
+msgid "The running binary cannot be safely rolled back."
+msgstr "Безопасный откат запущенного бинарника недоступен."
+
+msgid "This executable has no matching trusted checksum."
+msgstr "Для этого бинарника нет совпадающей доверенной контрольной суммы."
+
+msgid "Trusted SHA-256 of the existing executable"
+msgstr "Доверенная сумма SHA-256 существующего бинарника"
+
+msgid "Unknown"
+msgstr "Неизвестно"
+
+msgid "Verify and use existing binary"
+msgstr "Проверить и использовать существующий бинарник"
+
+msgid "Choose the official release, the system package or a custom client."
+msgstr "Выберите официальный релиз, системный пакет или собственный клиент."
+
+msgid "Another NetBird process or an unknown launcher was detected. Check the services before switching clients."
+msgstr "Обнаружен другой процесс NetBird или неизвестный способ запуска. Проверьте службы перед переключением клиента."
+
+msgid "The system package starts NetBird during installation. Stop and disable the managed service first using an independent connection."
+msgstr "При установке системного пакета NetBird запускается автоматически. Сначала подключитесь к роутеру другим способом, остановите управляемую службу и отключите её автозапуск."
+
+msgid "Install conntrack to clear established connections after forwarding changes or reconnection."
+msgstr "Установите conntrack для сброса существующих соединений после изменения правил пересылки или переподключения."
+
+msgid "Choose a client"
+msgstr "Выбрать клиент"
+
+msgid "Removing LuCI stops the managed client. Keep an independent connection to the router."
+msgstr "При удалении LuCI управляемый клиент остановится. Сохраните независимый доступ к роутеру."
+
+msgid "Choose a binary source below."
+msgstr "Выберите источник бинарника ниже."
+
+msgid "Archive: %s. Estimated executable: %s."
+msgstr "Архив: %s. Оценка размера бинарника: %s."
+
+msgid "estimated %s"
+msgstr "оценка: %s"
+
+msgid "Optional OpenWrt manifest"
+msgstr "Манифест OpenWrt (необязательно)"
+
+msgid "Confirmed"
+msgstr "Подтверждено"
+
+msgid "Unknown — insufficient evidence"
+msgstr "Неизвестно — недостаточно данных"
+
+msgid "Missing from the selection"
+msgstr "Отсутствует в списке"
+
+msgid "Unknown profile layout or launcher"
+msgstr "Неизвестное расположение профиля или служба запуска"
+
+msgid "Cannot verify the saved profile"
+msgstr "Не удалось проверить сохранённый профиль"
+
+msgid "Check profile ownership and permissions"
+msgstr "Проверьте владельца и права доступа к профилю"
+
+msgid "Older client — profile compatibility unknown"
+msgstr "Версия клиента старее — совместимость профиля неизвестна"
+
+msgid "Firewall mark support unconfirmed"
+msgstr "Поддержка метки маршрутизации не подтверждена"
+
+msgid "Some inactive profiles are missing from the backup list or could not be verified."
+msgstr "Некоторые неактивные профили отсутствуют в списке резервной копии или не прошли проверку."
+
+msgid "Waiting for network and clock"
+msgstr "Ожидание сети и синхронизации времени"
+
+msgid "Not enough storage space."
+msgstr "Недостаточно места."
+
+msgid "Release download failed"
+msgstr "Не удалось загрузить релиз"
+
+msgid "Using the image client"
+msgstr "Используется клиент из образа"
+
+msgid "No compatible client found"
+msgstr "Совместимый клиент не найден"
+
+msgid "Automatic connection disabled"
+msgstr "Автоматическое подключение отключено"
+
+msgid "Check NetBird services"
+msgstr "Проверьте службы NetBird"
+
+msgid "Client selected"
+msgstr "Клиент выбран"
+
+msgid "Peer files in backup list"
+msgstr "Файлы пира в списке резервной копии"
+
+msgid "Client and service in target image"
+msgstr "Клиент и служба в новом образе"
+
+msgid "Selected source in target image"
+msgstr "Выбранный источник в новом образе"
+
+msgid "Last recovery"
+msgstr "Последнее восстановление"
+
+msgid "Existing sysupgrade.conf entries may include binaries or runtime files. Review them before upgrading."
+msgstr "Записи в sysupgrade.conf могут добавить в архив бинарники или временные файлы. Проверьте их перед обновлением."
+
+msgid "An unsupported firewall mark can prevent remote access."
+msgstr "Без поддержки метки маршрутизации можно потерять удалённый доступ."
+
+msgid "Firmware upgrade check"
+msgstr "Проверка перед обновлением прошивки"
+
+msgid "Install backup protection before upgrading and keep settings. Check the actual archive locally. Never paste profiles or secrets here."
+msgstr "Установите защиту до обновления и сохраните настройки при прошивке. Проверьте архив локально. Не вставляйте сюда профили или секреты."
+
+msgid "Offline recovery requires a compatible client, its service and this app in the image. Package names alone cannot confirm them."
+msgstr "Для запуска без загрузки из сети в образе нужны совместимый клиент, его служба и это приложение. Одних названий пакетов для проверки недостаточно."
+
+msgid "Check upgrade"
+msgstr "Проверить обновление"
+
+msgid "The previous client version is unknown. Automatic recovery cannot be confirmed."
+msgstr "Предыдущая версия клиента неизвестна. Автоматическое восстановление не подтверждено."
+
+msgid "Package autostart disabled."
+msgstr "Автозапуск пакетного клиента отключён."
+
+msgid "Restore official client"
+msgstr "Восстановить официальный клиент"
+
+msgid "Both services are enabled. The package service will be disabled and stopped if running."
+msgstr "Включены обе службы. Автозапуск пакетной службы будет отключён. Если она работает, она будет остановлена."
+
+msgid "NetBird needs separate inbound rules for IPv4 and IPv6."
+msgstr "Для IPv4 и IPv6 нужны отдельные правила входящего доступа NetBird."
+
+msgid "Verify the local addresses on the NetBird device."
+msgstr "Проверьте локальные адреса устройства NetBird."
+
+msgid "Start the selected NetBird client and check its status."
+msgstr "Запустите выбранный клиент NetBird и проверьте его состояние."
+
+msgid "NetBird device not found."
+msgstr "Устройство NetBird не найдено."
+
+msgid "Could not verify firewall4 rules."
+msgstr "Не удалось проверить правила firewall4."
+
+msgid "Other firewall changes detected. Pending changes were left intact. Review them before applying."
+msgstr "Обнаружены другие изменения межсетевого экрана. LuCI не стала отменять правки. Проверьте их перед применением."
+
+msgid "Finish applying changes or wait for NetBird recovery to complete."
+msgstr "Завершите применение настроек или дождитесь восстановления NetBird."
+
+msgid "Flow offloading can bypass restrictions. Disable it and wait for active connections to close."
+msgstr "Ускорение потоков может мешать применению ограничений. Отключите ускорение и дождитесь завершения активных соединений."
+
+msgid "Could not validate the configuration with this version of firewall4."
+msgstr "Не удалось проверить конфигурацию в этой версии firewall4."
+
+msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
+msgstr "Ядро не может проверить правила nftables с fib. Проверьте модули nft_fib."
+
+msgid "Firewall rule validation failed."
+msgstr "Новые правила не прошли проверку."
+
+msgid "The loaded rules could not be verified."
+msgstr "Не удалось подтвердить загрузку правил."
+
+msgid "NetBird device name changed."
+msgstr "Имя устройства NetBird изменилось."
+
+msgid "NetBird firewall rules were configured manually."
+msgstr "Правила NetBird настроены вручную."
+
+msgid "The existing policy or fragment was modified."
+msgstr "Конфигурация или файл правил изменены."
+
+msgid "Another zone already uses this device."
+msgstr "Устройство уже входит в другую зону."
+
+msgid "Disable NetBird routing first."
+msgstr "Сначала отключите маршрутизацию NetBird."
+
+msgid "Verify connectivity"
+msgstr "Проверка доступа"
+
+msgid "Start a new SSH session or open LuCI in a new tab. Confirm here only if you still have access. Without confirmation, the previous settings will be restored 90 seconds after applying the changes."
+msgstr "Повторно подключитесь по SSH или откройте LuCI в новой вкладке. Подтвердите изменения здесь, только если доступ сохранился. Без подтверждения прежние настройки восстановятся через 90 секунд после применения изменений."
+
+msgid "Revert changes"
+msgstr "Отменить изменения"
+
+msgid "Confirm access"
+msgstr "Подтвердить доступ"
+
+msgid "Router addresses on NetBird"
+msgstr "Адреса маршрутизатора в NetBird"
+
+msgid "Allowed TCP sources (IP or CIDR)"
+msgstr "Разрешённые источники TCP (IP или CIDR)"
+
+msgid "TCP ports"
+msgstr "Порты TCP"
+
+msgid "Allowed ping sources (IP or CIDR)"
+msgstr "Разрешённые источники ping (IP или CIDR)"
+
+msgid "Unmanaged"
+msgstr "Неуправляемый"
+
+msgid "Management only"
+msgstr "Только управление маршрутизатором"
+
+msgid "Routing"
+msgstr "Маршрутизация"
+
+msgid "Preview changes"
+msgstr "Просмотреть изменения"
+
+msgid "No changes."
+msgstr "Изменений нет."
+
+msgid "Only listed sources can access the router over NetBird. NetBird must also allow access. Empty lists deny access. Forwarding is blocked in both directions."
+msgstr "Доступ к маршрутизатору ограничен указанными адресами. Его также должны разрешать правила NetBird. Пустой список запрещает этот вид доступа. Транзит запрещён в обе стороны."
+
+msgid "Removing the policy also removes the input and transit restrictions."
+msgstr "При удалении правил исчезнут ограничения входящего и транзитного трафика."
+
+msgid "You may lose this connection. Make sure you have another way to connect."
+msgstr "Соединение может прерваться. Убедитесь, что у вас есть другой способ подключения."
+
+msgid "Includes detected: %d"
+msgstr "Подключаемые файлы: %d"
+
+msgid "DNAT detected"
+msgstr "Обнаружен DNAT"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Apply firewall changes"
+msgstr "Применить правила"
+
+msgid "Firewall mode"
+msgstr "Режим межсетевого экрана"
+
+msgid "Filter active"
+msgstr "Фильтр активен"
+
+msgid "Filter not verified"
+msgstr "Фильтр не проверен"
+
+msgid "Routing detected"
+msgstr "Обнаружена маршрутизация"
+
+msgid "Allow input and forwarding on the NetBird zone and enable masquerading?"
+msgstr "Разрешить входящий и транзитный трафик в зоне NetBird и включить маскарадинг?"
+
+msgid "Enable the selected forwarding directions and create a permissive zone if missing?"
+msgstr "Разрешить выбранные направления транзита и при необходимости создать зону с разрешающей политикой?"
+
+msgid "Firewall policy conflict. Review the Network tab."
+msgstr "Конфликт правил. Проверьте вкладку «Сеть»."
+
+msgid "Invalid firewall policy or unavailable storage."
+msgstr "Проверьте параметры правил и свободное место."

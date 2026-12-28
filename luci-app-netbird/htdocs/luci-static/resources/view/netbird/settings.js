@@ -94,6 +94,18 @@ return view.extend({
 
 		o = s.taboption('general', form.Value, 'interface_name', _('WireGuard interface name'),
 			_('Renaming can avoid conflicts with other WireGuard services on this router (default wt0).'));
+		var policy = rpc.declare({ object: 'luci.netbird', method: 'get_automation_status' })();
+		function protect(option, routing) {
+			var load = option.load;
+			option.load = function (section) {
+				return policy.then(function (res) {
+					var mode = res && res.data && res.data.mode;
+					option.readonly = !mode || mode === 'management_only' || (routing && mode === 'routing');
+					return load.call(option, section);
+				});
+			};
+		}
+		protect(o, true);
 		o.default = 'wt0';
 		o.rmempty = false;
 		o.validate = function (section_id, value) {
@@ -144,6 +156,7 @@ return view.extend({
 
 		o = s.taboption('firewall', form.Flag, 'enable_firewall', _('Enable Firewall'),
 			_("NetBird's own firewall rules (mesh ACL) — separate from the OpenWrt zone and forwarding on the Network tab."));
+		protect(o, false);
 		o.default = '1';
 		o.rmempty = false;
 

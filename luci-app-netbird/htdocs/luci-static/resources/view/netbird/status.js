@@ -286,6 +286,9 @@ return view.extend({
 			E('h2', {}, _('NetBird') + ' — ' + _('Status'))
 		]);
 
+		if (statusRes && statusRes.ok && statusRes.data && statusRes.data.conntrack === false)
+			container.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Install conntrack to clear established connections after forwarding changes or reconnection.')));
+
 		var backendWarn = renderIfaceBackendWarning(ifaceBackend,
 			ui.createHandlerFn(this, 'handleInstallIfaceBackend'));
 		if (backendWarn)

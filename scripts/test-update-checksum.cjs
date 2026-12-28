@@ -28,7 +28,7 @@ const VER = '0.83.1';
 const ASSET = 'netbird_' + VER + '_linux_amd64.tar.gz';
 const HASH = 'ab'.repeat(32);
 const OTHER = 'cd'.repeat(32);
-const WORK = '/nb-test-work';
+const WORK = '/tmp/nb-update.Test01';
 
 // 替换边界:_popen_simple 按命令形态应答并记录;_dl_cmd 只产出可识别的标记串。
 const PRELUDE = `
@@ -38,6 +38,17 @@ const CODE = { INVALID_INPUT: 'invalid_input', ARCH_MISMATCH: 'arch_mismatch', I
 	INSTALL_FAILED: 'install_failed' };
 const _NB_REL_DIR = '/nb-test-rel';
 const _NB_REL_BIN = '/nb-test-rel/netbird-release';
+const _NB_JOURNAL = '/nb-test-rel/.transaction';
+function _binary_entry() { return { managed: true, process: null, target: '/usr/bin/netbird' }; }
+function _binary_plan() { return { status: 'ready' }; }
+function _snapshot_plan() { return { bytes: 0 }; }
+function _volume(path) { return { id: path, available: 96 * 1024 * 1024, memory: true, ram: 96 * 1024 * 1024 }; }
+let binary_fs = { lstat: () => null, chmod: () => true };
+function _trusted_binary(p) { return false; }
+function _valid_local_elf(p) { return true; }
+function _binary_dir(p) { return _NB_REL_DIR + '/.netbird-stage.Test01'; }
+function _binary_digest(p) { return '${HASH}'; }
+function _commit_binary() { return { ok: true }; }
 function err(code, message) { return { ok: false, code, message }; }
 function ok(data) { return { ok: true, data }; }
 function shell_quote(s) { return "'" + s + "'"; }
@@ -68,29 +79,31 @@ function _elf_ident(p) { return ''; }
 function _parse_version_output(out) { let m = match(out, /([0-9]+\\.[0-9]+\\.[0-9]+)/); return m ? m[1] : ''; }
 function _sanitize_version(v) { return v; }
 function _custom_version_path(v) { return _NB_REL_DIR + '/netbird-v' + v; }
-function _file_version(p) { return '${VER}'; }
+function _file_version(p) { push(cmds, shell_quote(p) + ' version'); return '${VER}'; }
 function _active_binary_path() { return '/usr/bin/netbird'; }
 function _active_source() { return 'opkg'; }
 function _wait_daemon_gone() { return true; }
 function _popen_simple(cmd) {
 	push(cmds, cmd);
 	if (index(cmd, 'mktemp') == 0) return { code: 0, out: '${WORK}\\n' };
-	if (index(cmd, 'DL ') == 0) {
+	if (index(cmd, 'DL ') >= 0) {
 		if (index(cmd, 'checksums') >= 0) return { code: tc.sums_code, out: tc.sums_code ? 'curl: (6) Could not resolve host' : '' };
 		return { code: 0, out: '' };
 	}
+	if (index(cmd, 'tar -tvzf ') == 0) return { code: 0, out: '-rwxr-xr-x user/group 30720000 2025-01-01 00:00:00 netbird' };
 	if (index(cmd, "cat '${WORK}/checksums.txt'") == 0) return { code: 0, out: tc.sums };
 	if (index(cmd, 'sha256sum ') == 0) return { code: 0, out: '${HASH}  ${WORK}/download.pkg\\n' };
 	if (index(cmd, "' version") >= 0) return { code: 0, out: 'netbird version ${VER}\\n' };
 	return { code: 0, out: '' };
 }
+function _remove_stage(p) { if (p) _popen_simple('rm -rf ' + shell_quote(p) + ' 2>/dev/null'); }
 `;
 
 // 首连兜底用到的边界:配置来源默认 release、release 二进制不存在、无退避标记。
 // ucode 不提升函数声明,这段要放在 _update_binary_locked 之后、_ensure_configured_binary 之前。
 const ENSURE_STUBS = `
 let marker_writes = 0, switched = 0;
-function _uci_binary(key, def) { return def; }
+function _uci_binary(key, def) { return tc.source == null || tc.source === '' ? def : tc.source; }
 function stat(p) { return null; }
 function open(p, mode) { if (p == _NB_AUTODL_FAILED && mode == 'w') marker_writes++; return { close: function() {} }; }
 function _do_set_binary_source(req) { switched++; return ok({}); }
@@ -115,8 +128,8 @@ const CASES = [
 		expect: 'abort', msg: 'sha256 checksum mismatch' },
 	{ name: '官方:条目匹配且哈希一致 → 继续安装', args: OFFICIAL, sums_code: 0,
 		sums: OTHER + '  netbird_' + VER + '_linux_arm64.tar.gz\n' + HASH + '  ' + ASSET + '\n', expect: 'ok', note: '' },
-	{ name: '自定义 URL:列表下载失败仍 best-effort 继续', args: CUSTOM, sums_code: 1, sums: '', expect: 'ok', note: 'could not fetch checksums' },
-	{ name: '自定义 URL:列表无条目仍 best-effort 继续', args: CUSTOM, sums_code: 0, sums: '', expect: 'ok', note: 'no matching filename' },
+	{ name: '自定义 URL:列表下载失败 → 中止', args: CUSTOM, sums_code: 1, sums: '', expect: 'abort', msg: 'Could not download the official checksum list' },
+	{ name: '自定义 URL:列表无条目 → 中止', args: CUSTOM, sums_code: 0, sums: '', expect: 'abort', msg: 'The official checksum list has no entry' },
 	{ name: '官方:下载器不能带请求头(opkg 系统) → 不发请求直接提示装 curl', args: OFFICIAL, no_headers: true,
 		sums_code: 0, sums: GOOD_SUMS, expect: 'curl', msg: 'Install curl with "opkg update && opkg install curl", then try again.' },
 	{ name: '官方:下载器不能带请求头(apk 系统) → 提示 apk 命令', args: OFFICIAL, no_headers: true, pkg_mgr: 'apk',
@@ -129,9 +142,15 @@ const CASES = [
 
 // 首连自动下载:不能带头时应立刻失败、写退避标记、不切换来源(继续用软件源版本);能带头时照常切到 release。
 const ENSURE_CASES = [
-	{ name: '首连:下载器不能带请求头 → 不发请求,写退避标记,保持软件源版本', no_headers: true, sums_code: 0, sums: GOOD_SUMS,
+	...[
+		{ name: 'No source selected', source: null },
+		{ name: 'Empty source', source: '' },
+		{ name: 'Package source', source: 'opkg' },
+		{ name: 'Custom source', source: 'custom' }
+	].map(c => ({ ...c, expect_marker: 0, expect_switch: 0, expect_net: false })),
+	{ name: '首连:下载器不能带请求头 → 不发请求,写退避标记,保持软件源版本', source: 'release', no_headers: true, sums_code: 0, sums: GOOD_SUMS,
 		expect_marker: 1, expect_switch: 0, expect_net: false },
-	{ name: '首连:下载器能带请求头 → 下载后切到 release', no_headers: false, sums_code: 0, sums: GOOD_SUMS,
+	{ name: '首连:下载器能带请求头 → 下载后切到 release', source: 'release', no_headers: false, sums_code: 0, sums: GOOD_SUMS,
 		expect_marker: 0, expect_switch: 1, expect_net: true },
 ];
 
@@ -150,8 +169,9 @@ for (let c in cases) {
 	let ran = false, cleaned_at = -1, ran_at = -1, net = false, mktemp = false;
 	for (let i = 0; i < length(cmds); i++) {
 		if (index(cmds[i], "' version") >= 0) { ran = true; ran_at = i; }
-		if (cmds[i] == "rm -rf '${WORK}' 2>/dev/null") cleaned_at = i;
-		if (index(cmds[i], 'NET ') == 0 || index(cmds[i], 'DL ') == 0) net = true;
+		if (cmds[i] == "rm -rf '${WORK}' 2>/dev/null" ||
+			cmds[i] == "rm -rf '/nb-test-rel/.netbird-stage.Test01' 2>/dev/null") cleaned_at = i;
+		if (index(cmds[i], 'NET ') == 0 || index(cmds[i], 'DL ') >= 0) net = true;
 		if (index(cmds[i], 'mktemp') == 0) mktemp = true;
 	}
 	printf('%J\\n', { r, ran, net, mktemp, cleaned: cleaned_at >= 0, cleaned_last: cleaned_at == length(cmds) - 1, last_phase: phases[length(phases) - 1] });
@@ -162,7 +182,7 @@ for (let c in ensure_cases) {
 	_ensure_configured_binary();
 	let net = false;
 	for (let x in cmds)
-		if (index(x, 'NET ') == 0 || index(x, 'DL ') == 0) net = true;
+		if (index(x, 'NET ') == 0 || index(x, 'DL ') >= 0) net = true;
 	printf('%J\\n', { net, marker_writes, switched });
 }
 `;

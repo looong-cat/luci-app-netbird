@@ -183,6 +183,7 @@ function runCase(c) {
 		const code = `
 const fs = require('fs');
 const access = fs.access, open = fs.open, lsdir = fs.lsdir;
+let _paths = { selected_path: () => '/usr/bin/netbird', service_name: () => 'netbird' };
 let unlinked = [];
 function unlink(p) { push(unlinked, p); return true; }
 ` + relocate(FUNCTIONS.map(extract).join('\n'), root) + `
