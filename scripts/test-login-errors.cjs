@@ -41,6 +41,8 @@ function ok(data) { return { ok: true, data }; }
 function access(path, mode) { return true; }
 function _mark_settings_pending() {}
 function _resolve_mgmt_url(url) { return { ok: true, url: null }; }
+const _NB_JOURNAL = '/tmp/unused';
+let binary_fs = { lstat: () => null };
 function _ensure_helper_services() {}
 function _persist_mgmt_url(url) {}
 function _ensure_configured_binary() {}

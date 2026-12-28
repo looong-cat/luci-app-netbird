@@ -41,18 +41,12 @@ NB_SETTINGS_APPLIED="/var/run/netbird-settings.applied"
 # 守护进程日志级别下发(与 watchdog 共用)。
 . /usr/share/netbird/nb-log-level.sh
 
-# ── 二进制路径运行时探测（运行时探测，不硬编码路径；对齐 paths.uc）─────────────
-# 候选：command -v netbird → /usr/bin/netbird → /usr/sbin/netbird；全无返非零。
-_resolve_bin() {
-	if command -v netbird >/dev/null 2>&1; then
-		command -v netbird
-		return 0
-	fi
-	for p in /usr/bin/netbird /usr/sbin/netbird; do
-		[ -x "$p" ] && { echo "$p"; return 0; }
-	done
-	return 1
-}
+case "$(uci -q get netbird_bin.binary.binary_source 2>/dev/null)" in
+	release|custom)
+		NB_SERVICE="/etc/init.d/netbird-managed"
+		export NB_ENABLE_MANAGED=1
+		;;
+esac
 
 # ── UCI 读取小工具 ────────────────────────────────────────────────────────────
 # _get f [default] —— 读 netbird.settings.<f>，缺省回退 default（与 config 默认一致）。
@@ -372,6 +366,16 @@ _sync_openwrt_zone_device() {
 # triggers 由下方 service_triggers() 注册（rc_procd 的 procd_close_service 会调用它），
 # 故 start_service 保持空操作即可（对标 firewall/system 等 instance-less 服务的标准写法）。
 start_service() {
+	# Recover a pending binary switch before the package starts NetBird at 99.
+	if [ "${action:-}" = boot ] && [ -f /usr/share/netbird/bin/.transaction ]; then
+		NB_RECOVER_BINARY_ON_BOOT=1 ucode -e '
+			let result = loadfile("/usr/share/rpcd/ucode/netbird.uc")();
+			exit(result.ok ? 0 : 1);
+		' >/dev/null 2>&1 || {
+			logger -t "$TAG" "could not recover an interrupted binary switch"
+			return 1
+		}
+	fi
 	return 0
 }
 
@@ -384,11 +388,37 @@ service_triggers() {
 reload_service() {
 	local bin rc
 
+	if [ -d /tmp/nb-binop.lock ] || [ -e /usr/share/netbird/bin/.transaction ] || [ -L /usr/share/netbird/bin/.transaction ]; then
+		logger -t "$TAG" "interrupted binary switch pending; leaving NetBird unchanged"
+		return 1
+	fi
+
+	# A package postinst can start the other provider independently.
+	if [ -x "$NB_SERVICE" ]; then
+		local other=netbird-managed
+		[ "$NB_SERVICE" != /etc/init.d/netbird-managed ] || other=netbird
+		if ubus call service list "{\"name\":\"$other\"}" 2>/dev/null |
+		   jsonfilter -e "@['$other'].instances.*.pid" 2>/dev/null | grep -q '[0-9]'; then
+			logger -t "$TAG" "another NetBird provider is running"
+			return 1
+		fi
+	fi
+
 	bin="$(_resolve_bin)" || {
 		echo "$TAG: netbird binary not found" >&2
 		logger -t "$TAG" "netbird binary not found, abort apply"
 		return 1
 	}
+
+	# A saved identity can connect as soon as the daemon starts.
+	if _bool service_enabled 0 && [ "$(uci -q get netbird.runtime.desired_connected 2>/dev/null)" = 0 ] &&
+	   [ -x "$NB_SERVICE" ]; then
+		if [ -z "$(_nb_daemon_pid)" ] ||
+		   ! nb_run_bounded 6 "$bin" status 2>/dev/null | grep -q '^Management: Connected'; then
+			: > "$NB_SETTINGS_PENDING"
+			return 0
+		fi
+	fi
 
 	# service_enabled=0：断开 + 停 + disable daemon，不 apply up。默认开(0)。
 	if ! _bool service_enabled 0; then

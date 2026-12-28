@@ -54,8 +54,8 @@ EOF
 cat > /tmp/nb-timeout-check.uc <<'EOF'
 let svc = loadfile(getenv('NB_TEST_ROOT') + '/luci-app-netbird/root/usr/share/rpcd/ucode/netbird.uc')()['luci.netbird'];
 let info = svc.get_binary_info.call({});
-if (!info.ok || info.data.running_version != '0.73.2' ||
-    info.data.luci_app_version != '0.1.0-r22' || info.data.release.version != '0.80.0')
+if (!info.ok || info.data.luci_app_version != '0.1.0-r22' ||
+    info.data.release.installed || !info.data.release.needs_verification || info.data.running_version != '')
     die(sprintf('版本查询失败: %J', info));
 let state = svc.get_status.call({});
 if (!state.ok || state.data.status != (getenv('NB_TEST_EXPECT_STATUS') || 'running'))
@@ -122,7 +122,7 @@ chmod +x /usr/bin/timeout
 echo '场景：timeout 可用，实际命令经过包装'
 check_backend
 check_watchdog
-grep -Fx '/usr/share/netbird/bin/netbird-release version' /tmp/nb-timeout-calls
+! grep -Fx '/usr/share/netbird/bin/netbird-release version' /tmp/nb-timeout-calls
 grep -Fx 'apk list --installed luci-app-netbird' /tmp/nb-timeout-calls
 grep -Fx '/usr/bin/netbird status --json' /tmp/nb-timeout-calls
 echo 'timeout 回归通过'

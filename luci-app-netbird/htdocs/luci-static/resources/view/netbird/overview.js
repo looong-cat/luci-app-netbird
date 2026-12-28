@@ -85,7 +85,7 @@ function bannerModel(state, connected) {
 		         hint: _('The NetBird service is installed but disabled. Enable and start it to continue.') };
 	case 'not_installed':
 		return { pill: 'not_installed', label: _('Not installed'),
-		         hint: _('The NetBird binary was not found. Install the netbird package, then return here.') };
+		         hint: _('Choose the official release, the system package or a custom client.') };
 	default:
 		return { pill: 'unknown', label: _('Unknown'),
 		         hint: _('Could not determine the NetBird service state.') };
@@ -510,7 +510,7 @@ return view.extend({
 			]);
 		case 'not_installed':
 			return E('div', { 'class': 'cbi-section' }, [
-				E('p', {}, _('Install the netbird package (e.g. via %s), then reload this page.').format(pkgMgrName(pkgMgr)))
+				E('a', { 'class': 'btn cbi-button-action', 'href': L.url('admin/services/netbird/versions') }, _('Choose a client'))
 			]);
 		default:
 			return E('div', {});
@@ -539,7 +539,7 @@ return view.extend({
 		];
 		var backendWarn = renderIfaceBackendWarning(ifaceBackend, pkgMgr,
 			ui.createHandlerFn(this, 'handleInstallIfaceBackend'));
-		if (backendWarn)
+		if (backendWarn && state !== 'not_installed')
 			children.push(backendWarn);
 		children.push(this.renderGuidance(state, pkgMgr));
 

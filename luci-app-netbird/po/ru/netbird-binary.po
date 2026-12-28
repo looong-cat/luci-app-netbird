@@ -1,0 +1,109 @@
+msgid ""
+msgstr ""
+"Language: ru\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+
+msgid "%s: %s available, %s additional at peak, %s reserved, %s short."
+msgstr "%s: доступно %s, дополнительно на пике %s, резерв %s, не хватает %s."
+
+msgid "A running NetBird connection may briefly drop during replacement."
+msgstr "Подключение NetBird может ненадолго прерваться при замене."
+
+msgid "A verified binary must be downloaded first."
+msgstr "Сначала скачайте проверенный бинарник."
+
+msgid "Available filesystem space could not be determined."
+msgstr "Не удалось определить свободное место на файловой системе."
+
+msgid "Available memory could not be determined."
+msgstr "Не удалось определить объём доступной памяти."
+
+msgid "Download and stage a new binary"
+msgstr "Скачать и подготовить новый бинарник"
+
+msgid "Enter the trusted SHA-256 of the existing executable."
+msgstr "Укажите доверенную сумму SHA-256 существующего бинарника."
+
+msgid "Install the NetBird package and its service first."
+msgstr "Сначала установите пакет NetBird и его службу."
+
+msgid "No binary change"
+msgstr "Бинарник останется прежним"
+
+msgid "No verified package binary is available locally. Restore the netbird package with %s."
+msgstr "На устройстве нет проверенного бинарника из пакета. Восстановите пакет netbird через %s."
+
+msgid "Not enough space to stage the binary with the required reserve. Free space or reuse an existing verified binary."
+msgstr "Не хватает места для подготовки бинарника с учётом резерва. Освободите место или используйте уже проверенный бинарник."
+
+msgid "Restore the package binary using the system package manager."
+msgstr "Восстановите бинарник из пакета через системный менеджер пакетов."
+
+msgid "Reuse verified binary in place"
+msgstr "Использовать проверенный бинарник на месте"
+
+msgid "Review binary installation"
+msgstr "Проверить план установки"
+
+msgid "Stage a replacement before switching"
+msgstr "Подготовить замену перед переключением"
+
+msgid "Storage plan is unavailable."
+msgstr "Расчёт места недоступен."
+
+msgid "The current NetBird link is managed outside LuCI."
+msgstr "Текущая ссылка NetBird управляется вне LuCI."
+
+msgid "The exact size is unknown. The download is limited and space is checked again before extraction."
+msgstr "Точный размер неизвестен. Объём загрузки ограничен. Перед распаковкой место проверяется снова."
+
+msgid "The running binary cannot be safely rolled back."
+msgstr "Безопасный откат запущенного бинарника недоступен."
+
+msgid "This executable has no matching trusted checksum."
+msgstr "Для этого бинарника нет совпадающей доверенной контрольной суммы."
+
+msgid "Trusted SHA-256 of the existing executable"
+msgstr "Доверенная сумма SHA-256 существующего бинарника"
+
+msgid "Unknown"
+msgstr "Неизвестно"
+
+msgid "Verify and use existing binary"
+msgstr "Проверить и использовать существующий бинарник"
+
+msgid "Choose the official release, the system package or a custom client."
+msgstr "Выберите официальный релиз, системный пакет или собственный клиент."
+
+msgid "Another NetBird process or an unknown launcher was detected. Check the services before switching clients."
+msgstr "Обнаружен другой процесс NetBird или неизвестный способ запуска. Проверьте службы перед переключением клиента."
+
+msgid "The system package starts NetBird during installation. Stop and disable the managed service first using an independent connection."
+msgstr "При установке системного пакета NetBird запускается автоматически. Сначала подключитесь к роутеру другим способом, остановите управляемую службу и отключите её автозапуск."
+
+msgid "Install conntrack to clear established connections after forwarding changes or reconnection."
+msgstr "Установите conntrack для сброса существующих соединений после изменения правил пересылки или переподключения."
+
+msgid "Choose a client"
+msgstr "Выбрать клиент"
+
+msgid "Removing LuCI stops the managed client. Keep an independent connection to the router."
+msgstr "При удалении LuCI управляемый клиент остановится. Сохраните независимый доступ к роутеру."
+
+msgid "Choose a binary source below."
+msgstr "Выберите источник бинарника ниже."
+
+msgid "Archive: %s. Estimated executable: %s."
+msgstr "Архив: %s. Оценка размера бинарника: %s."
+
+msgid "estimated %s"
+msgstr "оценка: %s"
+
+msgid "Package autostart disabled."
+msgstr "Автозапуск пакетного клиента отключён."
+
+msgid "Restore official client"
+msgstr "Восстановить официальный клиент"
+
+msgid "Both services are enabled. The package service will be disabled and stopped if running."
+msgstr "Включены обе службы. Автозапуск пакетной службы будет отключён. Если она работает, она будет остановлена."

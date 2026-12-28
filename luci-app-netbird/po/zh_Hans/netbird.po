@@ -17,6 +17,108 @@ msgstr ""
 "Plural-Forms: nplurals=1; plural=0;\n"
 "X-Generator: manually\n"
 
+msgid "Choose the official release, the system package or a custom client."
+msgstr "请选择官方版本、系统软件包或自定义客户端。"
+
+msgid "Package autostart disabled."
+msgstr "已禁用软件包服务自启动。"
+
+msgid "Restore official client"
+msgstr "恢复官方客户端"
+
+msgid "Both services are enabled. The package service will be disabled and stopped if running."
+msgstr "两个服务均已启用。将禁用软件包服务的自启动，并在其运行时停止该服务。"
+
+msgid "Another NetBird process or an unknown launcher was detected. Check the services before switching clients."
+msgstr "检测到其他 NetBird 进程或未知的启动程序。请在切换客户端前检查服务。"
+
+msgid "The system package starts NetBird during installation. Stop and disable the managed service first using an independent connection."
+msgstr "安装系统软件包会自动启动 NetBird。请通过其他方式连接路由器，先停止托管服务并禁用其自动启动。"
+
+msgid "Install conntrack to clear established connections after forwarding changes or reconnection."
+msgstr "安装 conntrack 后可在更改转发规则或重新连接时清除现有连接。"
+
+msgid "Choose a client"
+msgstr "选择客户端"
+
+msgid "Removing LuCI stops the managed client. Keep an independent connection to the router."
+msgstr "卸载 LuCI 将停止托管客户端。请保留独立的路由器访问方式。"
+
+msgid "Choose a binary source below."
+msgstr "请在下方选择程序来源。"
+
+msgid "Archive: %s. Estimated executable: %s."
+msgstr "归档：%s。预计可执行文件大小：%s。"
+
+msgid "estimated %s"
+msgstr "估计 %s"
+
+msgid "%s: %s available, %s additional at peak, %s reserved, %s short."
+msgstr "%s：可用 %s，峰值额外占用 %s，预留 %s，缺少 %s。"
+
+msgid "A running NetBird connection may briefly drop during replacement."
+msgstr "替换期间 NetBird 连接可能短暂中断。"
+
+msgid "A verified binary must be downloaded first."
+msgstr "请先下载经过验证的程序。"
+
+msgid "Available filesystem space could not be determined."
+msgstr "无法确定文件系统的可用空间。"
+
+msgid "Available memory could not be determined."
+msgstr "无法确定可用内存。"
+
+msgid "Download and stage a new binary"
+msgstr "下载并暂存新程序"
+
+msgid "Enter the trusted SHA-256 of the existing executable."
+msgstr "请输入现有可执行文件的可信 SHA-256。"
+
+msgid "Install the NetBird package and its service first."
+msgstr "请先安装 NetBird 软件包及其服务。"
+
+msgid "No binary change"
+msgstr "程序保持不变"
+
+msgid "No verified package binary is available locally. Restore the netbird package with %s."
+msgstr "本机没有经过验证的软件包程序。请使用 %s 恢复 netbird 软件包。"
+
+msgid "Not enough space to stage the binary with the required reserve. Free space or reuse an existing verified binary."
+msgstr "可用空间不足以暂存程序并保留预留空间。请释放空间或重用已验证的程序。"
+
+msgid "Restore the package binary using the system package manager."
+msgstr "请通过系统软件包管理器恢复软件包中的程序。"
+
+msgid "Reuse verified binary in place"
+msgstr "原地重用已验证的程序"
+
+msgid "Review binary installation"
+msgstr "检查安装计划"
+
+msgid "Stage a replacement before switching"
+msgstr "切换前暂存替换程序"
+
+msgid "Storage plan is unavailable."
+msgstr "无法获取存储空间计划。"
+
+msgid "The current NetBird link is managed outside LuCI."
+msgstr "当前 NetBird 链接由 LuCI 之外的工具管理。"
+
+msgid "The exact size is unknown. The download is limited and space is checked again before extraction."
+msgstr "准确大小未知。下载量受限，解压前会重新检查空间。"
+
+msgid "The running binary cannot be safely rolled back."
+msgstr "无法安全回退正在运行的程序。"
+
+msgid "This executable has no matching trusted checksum."
+msgstr "此可执行文件没有匹配的可信校验和。"
+
+msgid "Trusted SHA-256 of the existing executable"
+msgstr "现有可执行文件的可信 SHA-256"
+
+msgid "Verify and use existing binary"
+msgstr "验证并使用现有程序"
+
 msgid "(%d total)"
 msgstr "（共 %d 个）"
 

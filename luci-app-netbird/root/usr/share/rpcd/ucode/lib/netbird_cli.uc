@@ -152,9 +152,9 @@ function get_opkg_versions() {
 // `ubus call service list <JSON>` 必须传 JSON 对象参数；本字串拼接保留
 // `service list netbird` 子串字面 + 完整 JSON arg。
 // 不抛异常；ubus/procd 异常返 {running:false, instances:[], error}。
-function probe_running_via_ubus() {
+function probe_service(name) {
     // 注：命令行带完整 JSON 对象参数 '{"name":"netbird"}'。
-    let cmd = _with_timeout(`ubus call service list '{"name":"netbird"}' 2>/dev/null`);
+    let cmd = _with_timeout(`ubus call service list '{"name":"${name}"}' 2>/dev/null`);
     let r = _popen_read(cmd, 65536);
     if (!r.ok_pipe)
         return { running: false, instances: [], error: 'ubus popen failed' };
@@ -163,7 +163,7 @@ function probe_running_via_ubus() {
 
     try {
         let js = json(r.stdout);
-        let obj = (js != null && js.netbird != null) ? js.netbird : {};
+        let obj = js?.[name] || {};
         let insts_raw = (obj.instances != null) ? obj.instances : {};
         let insts_arr = [];
         let running_any = false;
@@ -173,10 +173,20 @@ function probe_running_via_ubus() {
             if (inst != null && inst.running)
                 running_any = true;
         }
-        return { running: running_any, instances: insts_arr };
+        return { name, running: running_any, instances: insts_arr };
     } catch (e) {
         return { running: false, instances: [], error: `${e.message || e}` };
     }
+}
+
+function probe_running_via_ubus() {
+    let stock = probe_service('netbird');
+    let managed = probe_service('netbird-managed');
+    if (stock.error || managed.error)
+        return stock.error ? stock : managed;
+    if (stock.running && managed.running)
+        return { running: true, conflict: true, instances: [...stock.instances, ...managed.instances] };
+    return managed.running ? managed : stock;
 }
 
 return { classify_status_text, fetch_status_json, get_opkg_versions, probe_running_via_ubus };

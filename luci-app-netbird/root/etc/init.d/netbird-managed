@@ -1,0 +1,70 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: Apache-2.0
+
+# Package postinst invokes enable unconditionally, even on an empty router.
+if [ "$action" = enable ] && [ "${NB_ENABLE_MANAGED:-}" != 1 ]; then
+	enable() { return 0; }
+fi
+# default_prerm calls stop on upgrade as well as removal.
+if [ "$action" = stop ] && [ "${PKG_UPGRADE:-}" = 1 ]; then
+	exit 0
+fi
+START=99
+STOP=10
+USE_PROCD=1
+EXTRA_COMMANDS="fwmark_base"
+[ -n "$IPKG_INSTROOT" ] || . /usr/share/netbird/nb-log-level.sh
+
+# rc.common submits even an empty service definition to procd. Avoid
+# replacing an existing instance during postinst or a redundant start.
+if [ "$action" = boot ] || { [ "$action" = start ] && [ "${NB_ENABLE_MANAGED:-}" != 1 ]; }; then
+	# default_postinst calls start even on upgrade. LuCI explicitly opts in.
+	[ "$(uci -q get netbird.runtime.desired_connected)" != 0 ] || exit 0
+fi
+if [ "$action" = start ] || [ "$action" = boot ]; then
+	[ -z "$(_nb_daemon_pid)" ] || exit 0
+fi
+
+fwmark_base() {
+	ucode -e '
+		import * as uci from "uci";
+		let marks = loadfile("/usr/share/rpcd/ucode/lib/fwmark.uc")();
+		let base = marks.normalize(uci.cursor().get("netbird", "settings", "fwmark_base") || "");
+		print(base == null ? "invalid" : base || "unset", "\n");
+	'
+}
+
+start_service() {
+	local bin mark stock
+	if [ "$1" = transaction ] && [ -f /usr/share/netbird/bin/.transaction ]; then
+		bin="$(_resolve_bin "$2")" || return 1
+	else
+		[ ! -e /usr/share/netbird/bin/.transaction ] || return 1
+		# A separately installed feed package can enable its own boot slot.
+		for stock in /etc/rc.d/S[0-9][0-9]netbird; do
+			[ ! -L "$stock" ] || return 1
+		done
+		[ "$action" = boot ] || enabled || return 0
+		bin="$(_resolve_bin)" || return 0
+	fi
+	case "$bin" in
+		/usr/share/netbird/bin/netbird-*) ;;
+		*) return 0 ;;
+	esac
+	mark="$(fwmark_base)" || return 1
+	case "$mark" in
+		invalid) return 1 ;;
+		unset) mark='' ;;
+	esac
+	procd_open_instance
+	procd_set_param command "$bin" service run
+	if [ -f /etc/netbird/config.json ] || { [ ! -x /usr/bin/apk ] && [ ! -d /root/.config/netbird ]; }; then
+		procd_set_param env NB_CONFIG="/etc/netbird/config.json"
+	else
+		procd_set_param env NB_STATE_DIR="/root/.config/netbird"
+		procd_append_param env NB_DISABLE_SSH_CONFIG="1" NB_DNS_STATE_FILE="/var/lib/netbird/state.json"
+	fi
+	[ -z "$mark" ] || procd_append_param env "NB_FWMARK_BASE=$mark"
+	procd_set_param pidfile /var/run/netbird.pid
+	procd_close_instance
+}
