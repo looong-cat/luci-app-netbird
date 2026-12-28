@@ -20,6 +20,93 @@ msgstr ""
 msgid "Choose the official release, the system package or a custom client."
 msgstr "请选择官方版本、系统软件包或自定义客户端。"
 
+msgid "Optional OpenWrt manifest"
+msgstr "OpenWrt 清单（可选）"
+
+msgid "Confirmed"
+msgstr "已确认"
+
+msgid "Unknown — insufficient evidence"
+msgstr "未知，信息不足"
+
+msgid "Missing from the selection"
+msgstr "列表中缺失"
+
+msgid "Unknown profile layout or launcher"
+msgstr "未知的配置位置或启动服务"
+
+msgid "Cannot verify the saved profile"
+msgstr "无法验证保存的配置"
+
+msgid "Check profile ownership and permissions"
+msgstr "请检查配置文件的所有者和权限"
+
+msgid "Older client — profile compatibility unknown"
+msgstr "客户端版本较旧，配置兼容性未知"
+
+msgid "Firewall mark support unconfirmed"
+msgstr "尚未确认防火墙标记支持"
+
+msgid "Some inactive profiles are missing from the backup list or could not be verified."
+msgstr "部分非活动配置未列入备份或无法验证。"
+
+msgid "Waiting for network and clock"
+msgstr "正在等待网络和时间同步"
+
+msgid "Not enough storage space."
+msgstr "存储空间不足。"
+
+msgid "Release download failed"
+msgstr "下载发行版失败"
+
+msgid "Using the image client"
+msgstr "正在使用镜像中的客户端"
+
+msgid "No compatible client found"
+msgstr "找不到兼容的客户端"
+
+msgid "Automatic connection disabled"
+msgstr "已禁用自动连接"
+
+msgid "Check NetBird services"
+msgstr "请检查 NetBird 服务"
+
+msgid "Client selected"
+msgstr "已选择客户端"
+
+msgid "Peer files in backup list"
+msgstr "备份列表中的节点文件"
+
+msgid "Client and service in target image"
+msgstr "新镜像中的客户端和服务"
+
+msgid "Selected source in target image"
+msgstr "新镜像中的所选来源"
+
+msgid "Last recovery"
+msgstr "上次恢复"
+
+msgid "Existing sysupgrade.conf entries may include binaries or runtime files. Review them before upgrading."
+msgstr "sysupgrade.conf 中的条目可能包含程序或运行时文件，请在升级前检查。"
+
+msgid "An unsupported firewall mark can prevent remote access."
+msgstr "不支持防火墙标记可能导致远程访问中断。"
+
+msgid "Firmware upgrade check"
+msgstr "固件升级检查"
+
+msgid "Install backup protection before upgrading and keep settings. Check the actual archive locally. Never paste profiles or secrets here."
+msgstr "请在升级前安装备份保护并保留设置。在本地检查备份。请勿在此粘贴配置或密钥。"
+
+msgid "Offline recovery requires a compatible client, its service and this app in the image. Package names alone cannot confirm them."
+msgstr "离线恢复需要镜像中包含兼容的客户端、服务和本应用。仅凭软件包名称无法确认。"
+
+msgid "Check upgrade"
+msgstr "检查升级"
+
+msgid "The previous client version is unknown. Automatic recovery cannot be confirmed."
+msgstr "之前的客户端版本未知，无法确认自动恢复。"
+
 msgid "Package autostart disabled."
 msgstr "已禁用软件包服务自启动。"
 

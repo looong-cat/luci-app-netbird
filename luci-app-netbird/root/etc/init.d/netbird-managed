@@ -20,6 +20,7 @@ EXTRA_COMMANDS="fwmark_base"
 if [ "$action" = boot ] || { [ "$action" = start ] && [ "${NB_ENABLE_MANAGED:-}" != 1 ]; }; then
 	# default_postinst calls start even on upgrade. LuCI explicitly opts in.
 	[ "$(uci -q get netbird.runtime.desired_connected)" != 0 ] || exit 0
+	[ "$(uci -q get netbird.settings.service_enabled)" != 0 ] || exit 0
 fi
 if [ "$action" = start ] || [ "$action" = boot ]; then
 	[ -z "$(_nb_daemon_pid)" ] || exit 0

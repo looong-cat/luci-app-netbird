@@ -2,10 +2,17 @@
 import { access, lstat, readfile, popen, stat } from 'fs';
 import * as uci from 'uci';
 
-function selected_path() {
+function safe_stock() {
+    return lstat('/usr/bin/netbird')?.type == 'file' && access('/usr/bin/netbird', 'x');
+}
+
+function selected_path(configured) {
     let c = uci.cursor();
     let source = c.get('netbird_bin', 'binary', 'binary_source');
     let version = c.get('netbird_bin', 'binary', 'custom_version');
+    if (!configured && (source == 'release' || source == 'custom') &&
+        readfile('/var/run/netbird-asu-stock', 16) == source && safe_stock())
+        return '/usr/bin/netbird';
     if (source == 'release')
         return '/usr/share/netbird/bin/netbird-release';
     if (source == 'custom' && match(version || '', /^[0-9]+(\.[0-9]+)+$/))

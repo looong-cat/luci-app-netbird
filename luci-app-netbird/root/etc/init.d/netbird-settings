@@ -43,7 +43,7 @@ NB_SETTINGS_APPLIED="/var/run/netbird-settings.applied"
 
 case "$(uci -q get netbird_bin.binary.binary_source 2>/dev/null)" in
 	release|custom)
-		NB_SERVICE="/etc/init.d/netbird-managed"
+		[ -f /var/run/netbird-asu-stock ] || NB_SERVICE="/etc/init.d/netbird-managed"
 		export NB_ENABLE_MANAGED=1
 		;;
 esac
@@ -375,6 +375,16 @@ start_service() {
 			logger -t "$TAG" "could not recover an interrupted binary switch"
 			return 1
 		}
+	fi
+	if [ "${action:-}" = boot ] &&
+	   { [ -n "$(uci -q get netbird_bin.binary.profile_version)" ] ||
+	     [ -n "$(uci -q get netbird.settings.fwmark_base)" ] ||
+	     [ "$(uci -q get netbird.runtime.desired_connected)" = 0 ] ||
+	     [ "$(uci -q get netbird.settings.service_enabled)" = 0 ]; }; then
+		NB_ASU_PREPARE=boot ucode -e '
+			let r = loadfile("/usr/share/rpcd/ucode/netbird.uc")();
+			exit(r.ok ? 0 : 1);
+		' >/dev/null 2>&1 || return 1
 	fi
 	return 0
 }

@@ -4,7 +4,7 @@
 # Copyright (c) Tailscale Inc & AUTHORS  (attribution retained; see NOTICE)
 # Modified from luci-app-tailscale-community for luci-app-netbird (2026-04-15)
 #
-# uci-defaults 脚本：首装全量拷贝 + schema v1 幂等补缺失字段 + sysupgrade.conf 保护
+# uci-defaults 脚本：首装全量拷贝 + schema v1 幂等补缺失字段
 # OpenWRT 惯例：rc.d 在脚本成功退出后自动 unlink，不需要自删
 # 运行策略：best-effort（不用 set -e），单个 uci 失败只记 logger，不中断
 
@@ -167,19 +167,6 @@ if [ "$(uci -q get network.netbird 2>/dev/null)" = "interface" ]; then
 	logger -t "$TAG" "迁移:删 network.netbird 接口 + zone 改设备绑定($_nb_dev),只 reload firewall"
 fi
 
-# ── sysupgrade.conf 幂等追加 ──────────────────────────────────────────
-# grep -qxF 保证不重复追加（精确行匹配）
-# 追加 UCI 配置文件
-grep -qxF '/etc/config/netbird' /etc/sysupgrade.conf 2>/dev/null || \
-	echo '/etc/config/netbird' >> /etc/sysupgrade.conf
-# 追加 netbird 身份目录（PrivateKey / SSHKey）；两路径均追加，兼容不同发行版默认位置
-# /etc/netbird/  —— ImmortalWrt 及部分本机安装路径（0.72.4 验证）
-# /var/lib/netbird/ —— 官方 netbird 上游 Linux 默认路径
-grep -qxF '/etc/netbird/' /etc/sysupgrade.conf 2>/dev/null || \
-	echo '/etc/netbird/' >> /etc/sysupgrade.conf
-grep -qxF '/var/lib/netbird/' /etc/sysupgrade.conf 2>/dev/null || \
-	echo '/var/lib/netbird/' >> /etc/sysupgrade.conf
-
 # ── 文件权限保护 ─────────────────────────────────────────────────────────────
 # preshared_key 字段要求 0600，防止非 root 用户读取
 chmod 0600 "$CONFIG_FILE"
@@ -193,6 +180,12 @@ if [ -f /etc/init.d/netbird-settings ]; then
 	/etc/init.d/netbird-settings enable 2>/dev/null || \
 		logger -t "$TAG" "警告：netbird-settings enable 失败"
 fi
+
+# Restore service selection before rcS reaches the provider startup links.
+# keep.d owns backup policy. Never rewrite user sysupgrade.conf entries.
+mkdir -p /usr/share/netbird/bin
+NB_ASU_PREPARE=1 ucode -e 'loadfile("/usr/share/rpcd/ucode/netbird.uc")();' >/dev/null 2>&1 ||
+	logger -t "$TAG" "Unable to verify restored NetBird installation"
 
 # ── 自动重连 watchdog 可执行性 + 注册 ─────────────────────────────────────────
 # 仅在 netbird.runtime.desired_connected=1 时重连;手动断开/注销或认证 fatal 会置 0。
@@ -211,31 +204,5 @@ if [ -f /etc/init.d/luci-netbird-watchdog ]; then
 			logger -t "$TAG" "警告：luci-netbird-watchdog restart 失败"
 	fi
 fi
-
-# ── 二进制来源管理:存储目录 + sysupgrade 保全 + 遗留态 adopt ─────────────────────
-# release 二进制存 /usr/share/netbird/bin/netbird-release;
-# Only the system package installs /usr/bin/netbird.
-NB_REL_DIR=/usr/share/netbird/bin
-mkdir -p "$NB_REL_DIR"
-
-# sysupgrade 保全:只保留独立的 binary 配置,不保留二进制目录。
-# 保留 /usr/share/netbird/ 会把数十 MB 的二进制打进刷机备份(备份在内存中生成,小内存设备可能因此
-# 失败),还会把包内的 netbird-autoreconnect.sh 等旧文件带到新固件上覆盖新版。刷机后 /usr/bin/netbird
-# 是固件自带的软件包二进制。旧版本写入的目录条目在此删除(幂等)。
-sed -i '\#^/usr/share/netbird/$#d' /etc/sysupgrade.conf 2>/dev/null
-grep -qxF '/etc/config/netbird_bin' /etc/sysupgrade.conf 2>/dev/null || \
-	echo '/etc/config/netbird_bin' >> /etc/sysupgrade.conf
-
-# apk 机:本插件软件源的签名公钥由 feed 安装脚本写入,不属于任何软件包,sysupgrade 默认不保留;
-# 软件源地址(customfeeds.list 是 apk 包的 conffiles)却会保留,升级后 apk update 必然验签失败。
-# opkg 机的 /etc/opkg/keys/ 本身是 opkg 包的 conffiles,无需处理。
-NB_FEED_KEY=/etc/apk/keys/luci-app-netbird.pem
-if [ -f "$NB_FEED_KEY" ]; then
-	grep -qxF "$NB_FEED_KEY" /etc/sysupgrade.conf 2>/dev/null || \
-		echo "$NB_FEED_KEY" >> /etc/sysupgrade.conf
-fi
-
-# The package manager owns /usr/bin/netbird. Selecting a source through LuCI
-# verifies the existing client and preserves a rollback path if needed.
 
 exit 0

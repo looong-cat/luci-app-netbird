@@ -32,6 +32,7 @@ import * as uci from 'uci';
 const _LIB = getenv('NBLIB') || '/usr/share/rpcd/ucode/lib';
 const _NB_JOURNAL = '/usr/share/netbird/bin/.transaction';
 let _shell    = loadfile(_LIB + '/shell.uc')();
+let _asu      = loadfile(_LIB + '/asu.uc')();
 let _paths    = loadfile(_LIB + '/paths.uc')();
 let _envelope = loadfile(_LIB + '/envelope.uc')();
 let _sanitize = loadfile(_LIB + '/sanitize.uc')();
@@ -2557,7 +2558,14 @@ function _do_get_binary_info(req) {
     custom_download.archive_bytes = null;
     custom_download.binary_estimate = null;
 
+    let asu = null;
+    if (a.check_upgrade) {
+        let list = _popen_simple(_to('/sbin/sysupgrade -l 2>/dev/null', 8));
+        let paths = _asu.service_paths(probe_running_via_ubus(), entry.target, _netbird_init_paths());
+        asu = _asu.check(paths, list.code ? null : list.out, a.manifest);
+    }
     return ok({
+        upgrade: asu,
         plans: {
             release: _source_plan('release', null, entry,
                 !a.checksum_source || a.checksum_source == 'release' ? checksum : '', cache).plan,
@@ -3259,6 +3267,8 @@ function _update_binary_locked(req) {
     let new_ver = _file_version(new_bin);
     if (!new_ver || (!is_custom && new_ver != ver))
         return fail_work(CODE.INSTALL_FAILED, 'Could not verify the version of the staged binary.');
+    if (a.minimum && !_asu.compatible(new_ver, a.minimum))
+        return fail_work(CODE.INSTALL_FAILED, 'The release is older than the saved profile.');
     let target_path = is_custom ? _custom_version_path(new_ver) : _NB_REL_BIN;
     let old = binary_fs.lstat(target_path);
     if (old && old.type != 'file')
@@ -3340,7 +3350,16 @@ function _set_binary_source_locked(req) {
     return _switch_provider(entry, target.path, source, version, selected);
 }
 // _do_set_binary_source(req) — _set_binary_source_locked 的互斥包装(见 _binop_guard)。
-function _do_set_binary_source(req) { return _binop_guard(_set_binary_source_locked, req); }
+function _do_set_binary_source(req) {
+    return _binop_guard(function(request) {
+        let r = _set_binary_source_locked(request);
+        if (r.ok) {
+            unlink('/var/run/netbird-asu-stock');
+            unlink('/var/run/netbird-asu');
+        }
+        return r;
+    }, req);
+}
 
 // _delete_custom_binary_locked(req) — 删除一个非 active 的自定义下载版本 netbird-v<ver>(多版本盘面清理)。
 // 拒删正在使用的版本(防把 active 删掉致 daemon 跑空)。经 _do_delete_custom_binary 包 _binop_guard 互斥。
@@ -3582,7 +3601,7 @@ function _do_up(req) {
     // (失败则用 feed 兜底,绝不阻断本次连接)。release 就位后 no-op。注:首次会增加
     // ~数十秒下载耗时(前端 do_up 已是长调用,见上轮询说明)。watchdog 的周期重连只恢复
     // 已有连接、不做下载:rpcd 单线程,重连里的下载会让整个 LuCI 周期性停摆。
-    if (!(type(a.caller) == 'string' && a.caller == 'watchdog'))
+    if (!access('/var/run/netbird-asu', 'f') && !(type(a.caller) == 'string' && a.caller == 'watchdog'))
         _ensure_configured_binary();
     if (binary_fs.lstat(_NB_JOURNAL))
         return err(CODE.CONNECT_FAILED, 'Resolve the interrupted NetBird switch before starting the service.');
@@ -3753,6 +3772,171 @@ function _do_reconnect(req) {
         return err(CODE.CLI_ERROR, r.stdout || 'netbird down failed');
     return _do_up({ args: { management_url: '', setup_key: '', caller: '' } });
 }
+
+// No downloads in rpcd or uci-defaults. Reuse the binary transaction lock.
+const _ASU_STATUS = '/var/run/netbird-asu';
+const _ASU_FALLBACK = '/var/run/netbird-asu-stock';
+
+function _asu_status(reason) {
+    unlink(_ASU_STATUS);
+    _write_private(_ASU_STATUS, reason);
+    return ok({});
+}
+
+function _asu_enabled() {
+    let c = uci.cursor();
+    return c.get('netbird', 'runtime', 'desired_connected') == '1' &&
+        c.get('netbird', 'settings', 'service_enabled') == '1';
+}
+
+function _asu_mark_compatible(path, version) {
+    let raw = uci.cursor().get('netbird', 'settings', 'fwmark_base') || '';
+    if (!raw) return true;
+    let mark = loadfile(_LIB + '/fwmark.uc')().normalize(raw);
+    if (!mark || !_asu.compatible(version, '0.78.0')) return false;
+    let r = _popen_simple(_to('/etc/init.d/' + _paths.service_name(path) + ' fwmark_base 2>/dev/null', 3));
+    return !r.code && trim(r.out) == mark;
+}
+
+function _asu_compatible(path, info, previous) {
+    let stock = path == _NB_OPKG_BIN;
+    if (!_trusted_binary(path) || !_compatible_binary_service(stock ? 'opkg' : 'release'))
+        return false;
+    let version = _file_version(path);
+    if (!_asu.compatible(version, previous)) return false;
+    if (stock) {
+        let init = binary_fs.readfile('/etc/init.d/netbird', 8192) || '';
+        if (index(init, info.layout == 'config' ? 'NB_CONFIG="/etc/netbird/config.json"' :
+            'NB_STATE_DIR="/root/.config/netbird"') < 0) return false;
+    }
+    return _asu_mark_compatible(path, version);
+}
+
+function _asu_disabled() {
+    let c = uci.cursor();
+    return c.get('netbird', 'runtime', 'desired_connected') == '0' ||
+        c.get('netbird', 'settings', 'service_enabled') == '0';
+}
+
+function _asu_needed() {
+    if (binary_fs.lstat(_NB_JOURNAL)) return false;
+    if (_asu_disabled()) return true;
+    if (!_asu_enabled() || !_uci_binary('profile_version', '')) return false;
+    // On normal boots leave an intact installation to its own rcS slot.
+    // uci-defaults runs before the first boot after upgrade and may have
+    // created links after procd took its snapshot of the startup queue.
+    if (getenv('NB_ASU_PREPARE') != 'boot' || binary_fs.lstat(_ASU_STATUS))
+        return true;
+    let wanted = _paths.selected_path(true);
+    let managed = _paths.service_name(wanted) == 'netbird-managed';
+    return !wanted || !access(wanted, 'x') || _binary_autostart(wanted) !== true ||
+        _binary_autostart(managed ? _NB_OPKG_BIN : _NB_REL_BIN) !== false ||
+        !!_asu.inventory().reason;
+}
+
+function _asu_prepare(options) {
+    let previous = _uci_binary('profile_version', '');
+    let source = _uci_binary('binary_source', '');
+    if (binary_fs.lstat(_NB_JOURNAL)) return ok({});
+    let stock = binary_fs.lstat(_NB_OPKG_BIN)?.type == 'file' && _package_owns(_NB_OPKG_BIN) &&
+        _package_owns('/etc/init.d/netbird');
+    // A legacy backup cannot establish profile compatibility. Only fence
+    // an unsafe stock boot slot, without selecting or starting a provider.
+    if (options.mark_only) {
+        if (!stock || _binary_autostart(_NB_OPKG_BIN) !== true) return ok({});
+        if (_trusted_binary(_NB_OPKG_BIN) && _asu_mark_compatible(_NB_OPKG_BIN, _file_version(_NB_OPKG_BIN)))
+            return ok({});
+        if (!_set_enabled(_NB_OPKG_BIN, false)) return _asu_status('service');
+        if (_binary_autostart(_NB_REL_BIN) === true) return ok({});
+        return _asu_status('unavailable');
+    }
+    // Older backups have connection intent but no version or layout.
+    if (_asu_disabled()) {
+        let disabled = !stock || _set_enabled(_NB_OPKG_BIN, false);
+        // The managed launcher honours manual disconnect itself. Preserve its
+        // normal boot slot unless the user disabled the service altogether.
+        if (uci.cursor().get('netbird', 'settings', 'service_enabled') == '0')
+            disabled = _set_enabled(_NB_REL_BIN, false) && disabled;
+        return _asu_status(disabled ? 'disabled' : 'service');
+    }
+    if (!previous || _local_daemon() !== null || !_asu_enabled() ||
+        (source && source != 'release' && source != 'opkg' && source != 'custom'))
+        return ok({});
+    let info = _asu.inventory();
+    let managed = source == 'release' || source == 'custom';
+    let wanted = _paths.selected_path(true);
+    let valid = !info.reason && info.layout == _uci_binary('profile_layout', '');
+    let bundled = valid && managed && wanted && _asu_compatible(wanted, info, previous) &&
+        (source != 'custom' || _file_version(wanted) == _uci_binary('custom_version', ''));
+    let fallback = valid && stock && !bundled && _asu_compatible(_NB_OPKG_BIN, info, previous);
+    if (stock && !_set_enabled(_NB_OPKG_BIN, !!fallback))
+        return _asu_status('service');
+    if (!_set_enabled(_NB_REL_BIN, !!bundled))
+        return _asu_status('service');
+    unlink(_ASU_FALLBACK);
+    if (fallback && managed && !_write_private(_ASU_FALLBACK, source))
+        return _asu_status('service');
+    if (!valid) return _asu_status('profile');
+    // rcS may have captured the boot queue before enable created the link.
+    // Ask procd for the same instance once, never start a second provider.
+    if ((bundled || fallback) && getenv('NB_ASU_PREPARE') == 'boot' &&
+        (_local_daemon() !== null || !_service('start')))
+        return _asu_status('service');
+    if (bundled || (fallback && !managed)) return _asu_status('ready');
+    if (source == 'release' && !binary_fs.lstat(_NB_REL_BIN))
+        return _asu_status('waiting');
+    return _asu_status(fallback ? 'fallback' : 'unavailable');
+}
+
+function _asu_download() {
+    let previous = _uci_binary('profile_version', '');
+    let info = _asu.inventory();
+    if (!_asu_enabled() || _uci_binary('binary_source', '') != 'release' ||
+        !previous || info.reason || info.layout != _uci_binary('profile_layout', ''))
+        return _asu_status('profile');
+    if (!binary_fs.lstat(_NB_REL_BIN)) {
+        let r = _update_binary_locked({ dl_timeout: 45, minimum: previous });
+        if (!r.ok) return _asu_status(r.code == CODE.INSUFFICIENT_SPACE ? 'space' : 'download');
+    }
+    if (!_asu_enabled() || _uci_binary('binary_source', '') != 'release' ||
+        !_asu_compatible(_NB_REL_BIN, info, previous))
+        return _asu_status('unavailable');
+    let switched = _set_binary_source_locked({ source: 'release' });
+    if (!switched.ok) return _asu_status('service');
+    unlink(_ASU_FALLBACK);
+    if (_local_daemon() === null && _asu_enabled() &&
+        (!_set_enabled(_NB_REL_BIN, true) || !_service('start')))
+        return _asu_status('service');
+    return _asu_status('ready');
+}
+
+if (getenv('NB_ASU_RECORD') == '1') {
+    let probe = probe_running_via_ubus();
+    let path = _paths.selected_path();
+    let info = _asu.inventory();
+    if (probe.conflict || !_same_inode(_local_daemon(probe), path) || info.reason ||
+        !_asu.matches(info, _asu.service_paths(probe, path, {})) ||
+        !_paths.resolve_netbird_bin())
+        return { ok: false };
+    let version = _file_version(path);
+    if (!version) return { ok: false };
+    let c = uci.cursor();
+    if (version == c.get('netbird_bin', 'binary', 'profile_version') &&
+        info.layout == c.get('netbird_bin', 'binary', 'profile_layout'))
+        return ok({});
+    return { ok: c.set('netbird_bin', 'binary', 'profile_version', version) &&
+        c.set('netbird_bin', 'binary', 'profile_layout', info.layout) && _uci_commit(c, 'netbird_bin') };
+}
+
+if (getenv('NB_ASU_PREPARE') == '1' || getenv('NB_ASU_PREPARE') == 'boot') {
+    if (_asu_needed()) return _binop_guard(_asu_prepare, {});
+    if (!binary_fs.lstat(_NB_JOURNAL) && uci.cursor().get('netbird', 'settings', 'fwmark_base') &&
+        _binary_autostart(_NB_OPKG_BIN) === true)
+        return _binop_guard(_asu_prepare, { mark_only: true });
+    return ok({});
+}
+if (getenv('NB_ASU_DOWNLOAD') == '1')
+    return _binop_guard(_asu_download, {});
 
 // The existing settings service invokes this once at boot, before NetBird starts.
 if (getenv('NB_RECOVER_BINARY_ON_BOOT') == '1')
@@ -3964,7 +4148,7 @@ let services = {
         // args.check_remote=true 才拉 GitHub latest + opkg upgradable（「检测更新」按钮，避限流）。
         // ACL: 方法名已加入 read.ubus.luci.netbird（一字不差）。
         get_binary_info: {
-            args: { check_remote: false, version: '', checksum: '', checksum_source: '' },
+            args: { check_remote: false, version: '', checksum: '', checksum_source: '', check_upgrade: false, manifest: '' },
             call: _safe(_do_get_binary_info),
         },
 

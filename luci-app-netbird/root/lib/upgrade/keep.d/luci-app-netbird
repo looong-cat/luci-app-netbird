@@ -1,0 +1,10 @@
+/etc/config/netbird
+/etc/config/netbird_bin
+/etc/apk/keys/luci-app-netbird.pem
+/etc/netbird/config.json
+/root/.config/netbird/config.json
+/root/.config/netbird/default.json
+/root/.config/netbird/active_profile.json
+/root/.config/netbird/active_profile.txt
+/root/.config/netbird/profiles.v1/
+/root/.config/netbird/root/

@@ -99,6 +99,93 @@ msgstr "Архив: %s. Оценка размера бинарника: %s."
 msgid "estimated %s"
 msgstr "оценка: %s"
 
+msgid "Optional OpenWrt manifest"
+msgstr "Манифест OpenWrt (необязательно)"
+
+msgid "Confirmed"
+msgstr "Подтверждено"
+
+msgid "Unknown — insufficient evidence"
+msgstr "Неизвестно — недостаточно данных"
+
+msgid "Missing from the selection"
+msgstr "Отсутствует в списке"
+
+msgid "Unknown profile layout or launcher"
+msgstr "Неизвестное расположение профиля или служба запуска"
+
+msgid "Cannot verify the saved profile"
+msgstr "Не удалось проверить сохранённый профиль"
+
+msgid "Check profile ownership and permissions"
+msgstr "Проверьте владельца и права доступа к профилю"
+
+msgid "Older client — profile compatibility unknown"
+msgstr "Версия клиента старее — совместимость профиля неизвестна"
+
+msgid "Firewall mark support unconfirmed"
+msgstr "Поддержка метки маршрутизации не подтверждена"
+
+msgid "Some inactive profiles are missing from the backup list or could not be verified."
+msgstr "Некоторые неактивные профили отсутствуют в списке резервной копии или не прошли проверку."
+
+msgid "Waiting for network and clock"
+msgstr "Ожидание сети и синхронизации времени"
+
+msgid "Not enough storage space."
+msgstr "Недостаточно места."
+
+msgid "Release download failed"
+msgstr "Не удалось загрузить релиз"
+
+msgid "Using the image client"
+msgstr "Используется клиент из образа"
+
+msgid "No compatible client found"
+msgstr "Совместимый клиент не найден"
+
+msgid "Automatic connection disabled"
+msgstr "Автоматическое подключение отключено"
+
+msgid "Check NetBird services"
+msgstr "Проверьте службы NetBird"
+
+msgid "Client selected"
+msgstr "Клиент выбран"
+
+msgid "Peer files in backup list"
+msgstr "Файлы пира в списке резервной копии"
+
+msgid "Client and service in target image"
+msgstr "Клиент и служба в новом образе"
+
+msgid "Selected source in target image"
+msgstr "Выбранный источник в новом образе"
+
+msgid "Last recovery"
+msgstr "Последнее восстановление"
+
+msgid "Existing sysupgrade.conf entries may include binaries or runtime files. Review them before upgrading."
+msgstr "Записи в sysupgrade.conf могут добавить в архив бинарники или временные файлы. Проверьте их перед обновлением."
+
+msgid "An unsupported firewall mark can prevent remote access."
+msgstr "Без поддержки метки маршрутизации можно потерять удалённый доступ."
+
+msgid "Firmware upgrade check"
+msgstr "Проверка перед обновлением прошивки"
+
+msgid "Install backup protection before upgrading and keep settings. Check the actual archive locally. Never paste profiles or secrets here."
+msgstr "Установите защиту до обновления и сохраните настройки при прошивке. Проверьте архив локально. Не вставляйте сюда профили или секреты."
+
+msgid "Offline recovery requires a compatible client, its service and this app in the image. Package names alone cannot confirm them."
+msgstr "Для запуска без загрузки из сети в образе нужны совместимый клиент, его служба и это приложение. Одних названий пакетов для проверки недостаточно."
+
+msgid "Check upgrade"
+msgstr "Проверить обновление"
+
+msgid "The previous client version is unknown. Automatic recovery cannot be confirmed."
+msgstr "Предыдущая версия клиента неизвестна. Автоматическое восстановление не подтверждено."
+
 msgid "Package autostart disabled."
 msgstr "Автозапуск пакетного клиента отключён."
 

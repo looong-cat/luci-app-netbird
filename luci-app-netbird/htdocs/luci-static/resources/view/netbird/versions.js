@@ -16,7 +16,7 @@
 //   - 纯操作按钮,无 Save&Apply / form.Map;binary_source 由 set_binary_source rpc 直写 UCI。
 // 渲染全程 E()/dom-helpers(XSS 安全基线)。
 
-var callBinaryInfo   = rpc.declare({ object: 'luci.netbird', method: 'get_binary_info',     params: ['check_remote', 'version', 'checksum', 'checksum_source'],      expect: {} });
+var callBinaryInfo   = rpc.declare({ object: 'luci.netbird', method: 'get_binary_info',     params: ['check_remote', 'version', 'checksum', 'checksum_source', 'check_upgrade', 'manifest'],      expect: {} });
 var callStartUpdate = rpc.declare({ object: 'luci.netbird', method: 'start_binary_update', params: ['url', 'checksum'], expect: {} });
 var callBinaryProgress = rpc.declare({ object: 'luci.netbird', method: 'get_binary_update_progress', params: [], expect: {} });
 var callCancelUpdate = rpc.declare({ object: 'luci.netbird', method: 'cancel_binary_update', params: [], expect: {} });
@@ -81,6 +81,47 @@ return view.extend({
 		return L.resolveDefault(callBinaryInfo(false), { ok: false });
 	},
 
+	_upgradeCheck: function () {
+		var manifest = E('textarea', { 'class': 'cbi-input-textarea', rows: 3, maxlength: 32768,
+			placeholder: _('Optional OpenWrt manifest') });
+		var output = E('div', {});
+		var labels = {
+			confirmed: _('Confirmed'), unknown: _('Unknown — insufficient evidence'),
+			missing: _('Missing from the selection'), layout: _('Unknown profile layout or launcher'),
+			profile: _('Cannot verify the saved profile'), permissions: _('Check profile ownership and permissions'),
+			older: _('Older client — profile compatibility unknown'), mark: _('Firewall mark support unconfirmed'),
+			waiting: _('Waiting for network and clock'),
+			space: _('Not enough storage space.'), download: _('Release download failed'),
+			fallback: _('Using the image client'), unavailable: _('No compatible client found'),
+			disabled: _('Automatic connection disabled'), service: _('Check NetBird services'),
+			ready: _('Client selected')
+		};
+		var check = ui.createHandlerFn(this, function () {
+			return callBinaryInfo(false, '', '', '', true, manifest.value).then(function (res) {
+				var d = res.data && res.data.upgrade;
+				if (!d) return dom.content(output, labels.unknown);
+				var rows = [
+					nb.pair(_('Peer files in backup list'), labels[d.identity]),
+					nb.pair(_('Client and service in target image'), labels[d.image]),
+					nb.pair(_('Selected source in target image'), labels[d.source])
+				];
+				if (labels[d.recovery]) rows.push(nb.pair(_('Last recovery'), labels[d.recovery]));
+				if (!d.version_known) rows.push(E('p', {}, _('The previous client version is unknown. Automatic recovery cannot be confirmed.')));
+				if (d.incomplete) rows.push(E('p', {}, _('Some inactive profiles are missing from the backup list or could not be verified.')));
+				if (d.legacy) rows.push(E('p', {}, _('Existing sysupgrade.conf entries may include binaries or runtime files. Review them before upgrading.')));
+				if (d.marked && d.image !== 'confirmed')
+					rows.push(E('p', {}, _('An unsupported firewall mark can prevent remote access.')));
+				dom.content(output, rows);
+			});
+		});
+		return E('details', { 'class': 'cbi-section' }, [
+			E('summary', {}, _('Firmware upgrade check')),
+			E('p', {}, _('Install backup protection before upgrading and keep settings. Check the actual archive locally. Never paste profiles or secrets here.')),
+			E('p', {}, _('Offline recovery requires a compatible client, its service and this app in the image. Package names alone cannot confirm them.')),
+			manifest, E('button', { 'class': 'btn cbi-button', 'click': check }, _('Check upgrade')), output
+		]);
+	},
+
 	render: function (res) {
 		var self = this;
 		self._bin = (res && res.ok && res.data) ? res.data : {};
@@ -95,6 +136,7 @@ return view.extend({
 		// ── 当前状态块 ───────────────────────────────────────────────────────
 		self._statusBox = E('div', {});
 		container.appendChild(self._statusBox);
+		container.appendChild(self._upgradeCheck());
 
 		// ── 来源下拉(默认选中 active)─────────────────────────────────────────
 		var mkOpt = function (v, label) {

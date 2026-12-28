@@ -4,6 +4,93 @@ msgstr "Content-Type: text/plain; charset=UTF-8"
 msgid "Choose the official release, the system package or a custom client."
 msgstr ""
 
+msgid "Optional OpenWrt manifest"
+msgstr ""
+
+msgid "Confirmed"
+msgstr ""
+
+msgid "Unknown — insufficient evidence"
+msgstr ""
+
+msgid "Missing from the selection"
+msgstr ""
+
+msgid "Unknown profile layout or launcher"
+msgstr ""
+
+msgid "Cannot verify the saved profile"
+msgstr ""
+
+msgid "Check profile ownership and permissions"
+msgstr ""
+
+msgid "Older client — profile compatibility unknown"
+msgstr ""
+
+msgid "Firewall mark support unconfirmed"
+msgstr ""
+
+msgid "Some inactive profiles are missing from the backup list or could not be verified."
+msgstr ""
+
+msgid "Waiting for network and clock"
+msgstr ""
+
+msgid "Not enough storage space."
+msgstr ""
+
+msgid "Release download failed"
+msgstr ""
+
+msgid "Using the image client"
+msgstr ""
+
+msgid "No compatible client found"
+msgstr ""
+
+msgid "Automatic connection disabled"
+msgstr ""
+
+msgid "Check NetBird services"
+msgstr ""
+
+msgid "Client selected"
+msgstr ""
+
+msgid "Peer files in backup list"
+msgstr ""
+
+msgid "Client and service in target image"
+msgstr ""
+
+msgid "Selected source in target image"
+msgstr ""
+
+msgid "Last recovery"
+msgstr ""
+
+msgid "Existing sysupgrade.conf entries may include binaries or runtime files. Review them before upgrading."
+msgstr ""
+
+msgid "An unsupported firewall mark can prevent remote access."
+msgstr ""
+
+msgid "Firmware upgrade check"
+msgstr ""
+
+msgid "Install backup protection before upgrading and keep settings. Check the actual archive locally. Never paste profiles or secrets here."
+msgstr ""
+
+msgid "Offline recovery requires a compatible client, its service and this app in the image. Package names alone cannot confirm them."
+msgstr ""
+
+msgid "Check upgrade"
+msgstr ""
+
+msgid "The previous client version is unknown. Automatic recovery cannot be confirmed."
+msgstr ""
+
 msgid "Package autostart disabled."
 msgstr ""
 
