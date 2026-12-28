@@ -26,47 +26,47 @@ msgstr "OpenWrt 清单（可选）"
 msgid "Confirmed"
 msgstr "已确认"
 
-msgid "An independent NetBird input ACL is required for each address family."
-msgstr "每个地址族都需要独立的 NetBird 入站访问控制规则。"
+msgid "NetBird needs separate inbound rules for IPv4 and IPv6."
+msgstr "NetBird 需要分别为 IPv4 和 IPv6 设置入站规则。"
 
 msgid "Verify the local addresses on the NetBird device."
 msgstr "请核对 NetBird 设备的本地地址。"
 
-msgid "The selected NetBird client must be running and verified."
-msgstr "所选 NetBird 客户端必须运行并通过验证。"
+msgid "Start the selected NetBird client and check its status."
+msgstr "请启动所选的 NetBird 客户端并检查其状态。"
 
-msgid "The NetBird device is absent."
+msgid "NetBird device not found."
 msgstr "未找到 NetBird 设备。"
 
-msgid "An active firewall4 ruleset is required."
-msgstr "需要已加载的 firewall4 规则。"
+msgid "Could not verify firewall4 rules."
+msgstr "无法验证 firewall4 规则。"
 
-msgid "Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings."
-msgstr "待应用的防火墙更改与已完成的步骤不一致，已保留这些更改。请在应用任何设置前检查。"
+msgid "Other firewall changes detected. Pending changes were left intact. Review them before applying."
+msgstr "检测到其他防火墙更改。LuCI 保留了待应用的更改，请在应用前检查。"
 
-msgid "Finish pending changes or client recovery first."
-msgstr "请先完成待处理的更改或客户端恢复。"
+msgid "Finish applying changes or wait for NetBird recovery to complete."
+msgstr "请先应用待处理的更改或等待 NetBird 恢复完成。"
 
-msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
-msgstr "已卸载的流量可能绕过新限制。请先禁用流量卸载并等待现有连接结束。"
+msgid "Flow offloading can bypass restrictions. Disable it and wait for active connections to close."
+msgstr "流量卸载可能绕过限制。请关闭流量卸载并等待现有连接结束。"
 
-msgid "This firewall4 version could not render an isolated configuration."
-msgstr "此版本的 firewall4 无法生成隔离配置的规则。"
+msgid "Could not validate the configuration with this version of firewall4."
+msgstr "无法使用此版本的 firewall4 验证配置。"
 
 msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
 msgstr "内核无法检查 nftables 的 fib 规则。请检查 nft_fib 模块。"
 
-msgid "The proposed firewall rules failed validation."
-msgstr "新防火墙规则未通过验证。"
+msgid "Firewall rule validation failed."
+msgstr "防火墙规则验证失败。"
 
 msgid "The loaded rules could not be verified."
 msgstr "无法验证已加载的规则。"
 
-msgid "The protected device name has changed."
-msgstr "受保护的设备名称已更改。"
+msgid "NetBird device name changed."
+msgstr "NetBird 设备名称已更改。"
 
-msgid "A manual NetBird firewall policy was detected."
-msgstr "检测到手动配置的 NetBird 防火墙规则。"
+msgid "NetBird firewall rules were configured manually."
+msgstr "已手动配置 NetBird 防火墙规则。"
 
 msgid "The existing policy or fragment was modified."
 msgstr "现有策略或规则文件已被修改。"
@@ -74,38 +74,38 @@ msgstr "现有策略或规则文件已被修改。"
 msgid "Another zone already uses this device."
 msgstr "其他区域已使用此设备。"
 
-msgid "Remove routing before enabling management access."
-msgstr "请先移除路由配置，再启用管理访问。"
+msgid "Disable NetBird routing first."
+msgstr "请先关闭 NetBird 路由。"
 
-msgid "Verify access"
-msgstr "验证访问"
+msgid "Verify connectivity"
+msgstr "验证连接"
 
-msgid "Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying."
-msgstr "请新建 SSH 或网页连接，成功后再在此确认。若未确认，rpcd 将在应用后 90 秒回滚。"
+msgid "Start a new SSH session or open LuCI in a new tab. Confirm here only if you still have access. Without confirmation, the previous settings will be restored 90 seconds after applying the changes."
+msgstr "请新建 SSH 会话或在新标签页中打开 LuCI。仅在仍能访问时在此确认。若未确认，系统将在应用更改 90 秒后恢复原设置。"
 
-msgid "Roll back"
-msgstr "回滚"
+msgid "Revert changes"
+msgstr "撤销更改"
 
-msgid "New connection works"
-msgstr "新连接正常"
+msgid "Confirm access"
+msgstr "确认可访问"
 
-msgid "Local NetBird addresses"
-msgstr "NetBird 本地地址"
+msgid "Router addresses on NetBird"
+msgstr "路由器的 NetBird 地址"
 
-msgid "Trusted TCP sources (IP or CIDR)"
-msgstr "可信 TCP 来源（IP 或 CIDR）"
+msgid "Allowed TCP sources (IP or CIDR)"
+msgstr "允许的 TCP 来源（IP 或 CIDR）"
 
 msgid "TCP ports"
 msgstr "TCP 端口"
 
-msgid "Echo sources (IP or CIDR)"
-msgstr "回显请求来源（IP 或 CIDR）"
+msgid "Allowed ping sources (IP or CIDR)"
+msgstr "允许的 ping 来源（IP 或 CIDR）"
 
 msgid "Unmanaged"
 msgstr "不管理"
 
-msgid "Router management only"
-msgstr "仅管理路由器"
+msgid "Management only"
+msgstr "仅管理"
 
 msgid "Preview changes"
 msgstr "预览更改"
@@ -113,17 +113,17 @@ msgstr "预览更改"
 msgid "No changes."
 msgstr "没有更改。"
 
-msgid "Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access."
-msgstr "仅允许列出的来源访问路由器。禁止双向转发。空列表表示拒绝访问。"
+msgid "Only listed sources can access the router over NetBird. NetBird must also allow access. Empty lists deny access. Forwarding is blocked in both directions."
+msgstr "只有列表中的来源才能通过 NetBird 访问路由器，且 NetBird 也必须允许该访问。列表为空时拒绝相应的访问。禁止双向转发。"
 
 msgid "Removing the policy also removes the input and transit restrictions."
 msgstr "移除策略也会移除入站和转发限制。"
 
-msgid "This session may disconnect. Keep independent access available."
-msgstr "当前会话可能断开。请保留独立的管理通道。"
+msgid "You may lose this connection. Make sure you have another way to connect."
+msgstr "当前连接可能中断。请确保还有其他连接方式。"
 
-msgid "Includes: %d"
-msgstr "包含文件数：%d"
+msgid "Includes detected: %d"
+msgstr "检测到的包含文件数：%d"
 
 msgid "DNAT detected"
 msgstr "检测到 DNAT"

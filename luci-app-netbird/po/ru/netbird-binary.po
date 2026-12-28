@@ -195,47 +195,47 @@ msgstr "Восстановить официальный клиент"
 msgid "Both services are enabled. The package service will be disabled and stopped if running."
 msgstr "Включены обе службы. Автозапуск пакетной службы будет отключён. Если она работает, она будет остановлена."
 
-msgid "An independent NetBird input ACL is required for each address family."
-msgstr "Для каждого семейства адресов нужна отдельная входящая ACL NetBird."
+msgid "NetBird needs separate inbound rules for IPv4 and IPv6."
+msgstr "Для IPv4 и IPv6 нужны отдельные правила входящего доступа NetBird."
 
 msgid "Verify the local addresses on the NetBird device."
 msgstr "Проверьте локальные адреса устройства NetBird."
 
-msgid "The selected NetBird client must be running and verified."
-msgstr "Выбранный клиент NetBird должен работать и пройти проверку."
+msgid "Start the selected NetBird client and check its status."
+msgstr "Запустите выбранный клиент NetBird и проверьте его состояние."
 
-msgid "The NetBird device is absent."
-msgstr "Устройство NetBird отсутствует."
+msgid "NetBird device not found."
+msgstr "Устройство NetBird не найдено."
 
-msgid "An active firewall4 ruleset is required."
-msgstr "Требуются действующие правила firewall4."
+msgid "Could not verify firewall4 rules."
+msgstr "Не удалось проверить правила firewall4."
 
-msgid "Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings."
-msgstr "Ожидающие изменения межсетевого экрана отличаются от выполненных шагов. Они сохранены. Проверьте их перед применением любых настроек."
+msgid "Other firewall changes detected. Pending changes were left intact. Review them before applying."
+msgstr "Обнаружены другие изменения межсетевого экрана. LuCI не стала отменять правки. Проверьте их перед применением."
 
-msgid "Finish pending changes or client recovery first."
-msgstr "Сначала завершите применение изменений или восстановление клиента."
+msgid "Finish applying changes or wait for NetBird recovery to complete."
+msgstr "Завершите применение настроек или дождитесь восстановления NetBird."
 
-msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
-msgstr "Разгруженные потоки могут обходить новые ограничения. Отключите разгрузку и дождитесь завершения этих потоков."
+msgid "Flow offloading can bypass restrictions. Disable it and wait for active connections to close."
+msgstr "Ускорение потоков может мешать применению ограничений. Отключите ускорение и дождитесь завершения активных соединений."
 
-msgid "This firewall4 version could not render an isolated configuration."
-msgstr "Эта версия firewall4 не смогла обработать изолированную конфигурацию."
+msgid "Could not validate the configuration with this version of firewall4."
+msgstr "Не удалось проверить конфигурацию в этой версии firewall4."
 
 msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
 msgstr "Ядро не может проверить правила nftables с fib. Проверьте модули nft_fib."
 
-msgid "The proposed firewall rules failed validation."
+msgid "Firewall rule validation failed."
 msgstr "Новые правила не прошли проверку."
 
 msgid "The loaded rules could not be verified."
 msgstr "Не удалось подтвердить загрузку правил."
 
-msgid "The protected device name has changed."
-msgstr "Имя защищённого устройства изменилось."
+msgid "NetBird device name changed."
+msgstr "Имя устройства NetBird изменилось."
 
-msgid "A manual NetBird firewall policy was detected."
-msgstr "Обнаружены ручные правила NetBird."
+msgid "NetBird firewall rules were configured manually."
+msgstr "Правила NetBird настроены вручную."
 
 msgid "The existing policy or fragment was modified."
 msgstr "Конфигурация или файл правил изменены."
@@ -243,59 +243,59 @@ msgstr "Конфигурация или файл правил изменены."
 msgid "Another zone already uses this device."
 msgstr "Устройство уже входит в другую зону."
 
-msgid "Remove routing before enabling management access."
-msgstr "Перед включением управления удалите настройки маршрутизации."
+msgid "Disable NetBird routing first."
+msgstr "Сначала отключите маршрутизацию NetBird."
 
-msgid "Verify access"
+msgid "Verify connectivity"
 msgstr "Проверка доступа"
 
-msgid "Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying."
-msgstr "Откройте новое подключение по SSH или к веб-интерфейсу. Подтвердите здесь, только если оно работает. Без подтверждения rpcd отменит изменения через 90 секунд после применения."
+msgid "Start a new SSH session or open LuCI in a new tab. Confirm here only if you still have access. Without confirmation, the previous settings will be restored 90 seconds after applying the changes."
+msgstr "Повторно подключитесь по SSH или откройте LuCI в новой вкладке. Подтвердите изменения здесь, только если доступ сохранился. Без подтверждения прежние настройки восстановятся через 90 секунд после применения изменений."
 
-msgid "Roll back"
-msgstr "Откатить"
+msgid "Revert changes"
+msgstr "Отменить изменения"
 
-msgid "New connection works"
-msgstr "Новое подключение работает"
+msgid "Confirm access"
+msgstr "Подтвердить доступ"
 
-msgid "Local NetBird addresses"
-msgstr "Локальные адреса NetBird"
+msgid "Router addresses on NetBird"
+msgstr "Адреса маршрутизатора в NetBird"
 
-msgid "Trusted TCP sources (IP or CIDR)"
-msgstr "Доверенные источники TCP (IP или CIDR)"
+msgid "Allowed TCP sources (IP or CIDR)"
+msgstr "Разрешённые источники TCP (IP или CIDR)"
 
 msgid "TCP ports"
 msgstr "Порты TCP"
 
-msgid "Echo sources (IP or CIDR)"
-msgstr "Источники эхо-запросов (IP или CIDR)"
+msgid "Allowed ping sources (IP or CIDR)"
+msgstr "Разрешённые источники ping (IP или CIDR)"
 
 msgid "Unmanaged"
-msgstr "Без управления"
+msgstr "Неуправляемый"
 
-msgid "Router management only"
-msgstr "Только управление роутером"
+msgid "Management only"
+msgstr "Только управление маршрутизатором"
 
 msgid "Routing"
 msgstr "Маршрутизация"
 
 msgid "Preview changes"
-msgstr "Предпросмотр изменений"
+msgstr "Просмотреть изменения"
 
 msgid "No changes."
 msgstr "Изменений нет."
 
-msgid "Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access."
-msgstr "Доступ к роутеру получат только указанные источники. Транзит запрещён в обе стороны. Пустые списки запрещают доступ."
+msgid "Only listed sources can access the router over NetBird. NetBird must also allow access. Empty lists deny access. Forwarding is blocked in both directions."
+msgstr "Доступ к маршрутизатору ограничен указанными адресами. Его также должны разрешать правила NetBird. Пустой список запрещает этот вид доступа. Транзит запрещён в обе стороны."
 
 msgid "Removing the policy also removes the input and transit restrictions."
 msgstr "При удалении правил исчезнут ограничения входящего и транзитного трафика."
 
-msgid "This session may disconnect. Keep independent access available."
-msgstr "Текущий сеанс может прерваться. Сохраните независимый доступ к роутеру."
+msgid "You may lose this connection. Make sure you have another way to connect."
+msgstr "Соединение может прерваться. Убедитесь, что у вас есть другой способ подключения."
 
-msgid "Includes: %d"
-msgstr "Подключено файлов: %d"
+msgid "Includes detected: %d"
+msgstr "Подключаемые файлы: %d"
 
 msgid "DNAT detected"
 msgstr "Обнаружен DNAT"
@@ -313,7 +313,7 @@ msgid "Filter active"
 msgstr "Фильтр активен"
 
 msgid "Filter not verified"
-msgstr "Работа фильтра не подтверждена"
+msgstr "Фильтр не проверен"
 
 msgid "Routing detected"
 msgstr "Обнаружена маршрутизация"

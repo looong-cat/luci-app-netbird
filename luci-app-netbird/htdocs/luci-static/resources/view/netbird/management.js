@@ -21,22 +21,22 @@ var rollback = method('uci', 'rollback');
 var revert = method('uci', 'revert', ['config']);
 
 var reasons = {
-	acl: _('An independent NetBird input ACL is required for each address family.'),
+	acl: _('NetBird needs separate inbound rules for IPv4 and IPv6.'),
 	address: _('Verify the local addresses on the NetBird device.'),
-	provider: _('The selected NetBird client must be running and verified.'),
-	device: _('The NetBird device is absent.'),
-	fw4: _('An active firewall4 ruleset is required.'),
-	pending: _('Finish pending changes or client recovery first.'),
-	offload: _('Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first.'),
-	fw4_adapter: _('This firewall4 version could not render an isolated configuration.'),
+	provider: _('Start the selected NetBird client and check its status.'),
+	device: _('NetBird device not found.'),
+	fw4: _('Could not verify firewall4 rules.'),
+	pending: _('Finish applying changes or wait for NetBird recovery to complete.'),
+	offload: _('Flow offloading can bypass restrictions. Disable it and wait for active connections to close.'),
+	fw4_adapter: _('Could not validate the configuration with this version of firewall4.'),
 	fib: _('The kernel cannot check nftables fib rules. Check the nft_fib modules.'),
-	candidate: _('The proposed firewall rules failed validation.'),
+	candidate: _('Firewall rule validation failed.'),
 	runtime: _('The loaded rules could not be verified.'),
-	rename: _('The protected device name has changed.'),
-	manual: _('A manual NetBird firewall policy was detected.'),
+	rename: _('NetBird device name changed.'),
+	manual: _('NetBird firewall rules were configured manually.'),
 	ownership: _('The existing policy or fragment was modified.'),
 	zone: _('Another zone already uses this device.'),
-	routing: _('Remove routing before enabling management access.')
+	routing: _('Disable NetBird routing first.')
 };
 
 function read(res) {
@@ -107,7 +107,7 @@ async function install(args, shown) {
 		// rpcd reverts the entire package, so never discard a mixed delta.
 		if (now.firewall && now.firewall.length) {
 			if (JSON.stringify(now.firewall) !== expectedDelta(staged))
-				throw new Error(_('Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings.'));
+				throw new Error(_('Other firewall changes detected. Pending changes were left intact. Review them before applying.'));
 			await revert('firewall');
 		}
 		if (plan && plan.policy) await release(plan.sections.nb_guard.values.path);
@@ -137,13 +137,13 @@ async function install(args, shown) {
 			try { await verify(plan); break; }
 			catch (e) { if (i === 9) throw e; }
 		}
-		ui.showModal(_('Verify access'), [
-			E('p', {}, _('Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying.')),
-			button(_('Roll back'), async function() {
+		ui.showModal(_('Verify connectivity'), [
+			E('p', {}, _('Start a new SSH session or open LuCI in a new tab. Confirm here only if you still have access. Without confirmation, the previous settings will be restored 90 seconds after applying the changes.')),
+			button(_('Revert changes'), async function() {
 				try { await discard(); location.reload();
 				} catch (e) { notify(e); }
 			}), ' ',
-			button(_('New connection works'), async function() {
+			button(_('Confirm access'), async function() {
 				try {
 					await verify(plan);
 					await confirm();
@@ -162,7 +162,7 @@ async function install(args, shown) {
 
 return baseclass.extend({
 	render: function(s, routing) {
-		var labels = [_('Local NetBird addresses'), _('Trusted TCP sources (IP or CIDR)'), _('TCP ports'), _('Echo sources (IP or CIDR)')];
+		var labels = [_('Router addresses on NetBird'), _('Allowed TCP sources (IP or CIDR)'), _('TCP ports'), _('Allowed ping sources (IP or CIDR)')];
 		var controls = {}, form = E('div');
 		fields.forEach(function(k, i) {
 			var value = s.policy ? s.policy[k].join(' ') : k === 'ports' ? '22 80 443' : '';
@@ -175,7 +175,7 @@ return baseclass.extend({
 		var active = s.mode === 'management_only';
 		var select = E('select', { 'class': 'cbi-input-select' }, [
 			E('option', { value: 'unmanaged' }, _('Unmanaged')),
-			E('option', { value: 'management_only', disabled: s.fw4 ? null : '' }, _('Router management only')),
+			E('option', { value: 'management_only', disabled: s.fw4 ? null : '' }, _('Management only')),
 			E('option', { value: 'routing', disabled: active ? '' : null }, _('Routing'))
 		]);
 		select.value = s.mode || 'unmanaged';
@@ -185,10 +185,10 @@ return baseclass.extend({
 				var plan = read(await preview.apply(null, args));
 				if (plan.unchanged) return ui.addNotification(null, E('p', {}, _('No changes.')), 'info');
 				ui.showModal(_('Preview changes'), [
-					E('p', {}, plan.policy ? _('Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access.')
+					E('p', {}, plan.policy ? _('Only listed sources can access the router over NetBird. NetBird must also allow access. Empty lists deny access. Forwarding is blocked in both directions.')
 						: _('Removing the policy also removes the input and transit restrictions.')),
-					E('p', {}, _('This session may disconnect. Keep independent access available.')),
-					E('p', {}, [plan.device || reasons.device, _('Includes: %d').format(plan.includes), plan.dnat ? _('DNAT detected') : ''].join(' ')),
+					E('p', {}, _('You may lose this connection. Make sure you have another way to connect.')),
+					E('p', {}, [plan.device || reasons.device, _('Includes detected: %d').format(plan.includes), plan.dnat ? _('DNAT detected') : ''].join(' ')),
 					E('pre', {}, diff(plan)),
 					button(_('Cancel'), ui.hideModal), ' ',
 					button(_('Apply firewall changes'), function() { return install(args, plan); })
@@ -205,7 +205,7 @@ return baseclass.extend({
 		return E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Firewall mode')), select,
 			E('p', {}, [s.device || reasons.device, ' · ', s.rules_active ? _('Filter active') : _('Filter not verified'),
-				' · ', _('Includes: %d').format(s.includes || 0), s.dnat ? ' · ' + _('DNAT detected') : '',
+				' · ', _('Includes detected: %d').format(s.includes || 0), s.dnat ? ' · ' + _('DNAT detected') : '',
 				s.routing ? ' · ' + _('Routing detected') : ''].join('')),
 			E('p', {}, reasons[s.conflict || s.unknown] || (active && !s.acl_verified ? reasons.acl : '')),
 			form, action
