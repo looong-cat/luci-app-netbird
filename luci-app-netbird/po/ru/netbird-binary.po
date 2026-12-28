@@ -210,6 +210,9 @@ msgstr "Устройство NetBird отсутствует."
 msgid "An active firewall4 ruleset is required."
 msgstr "Требуются действующие правила firewall4."
 
+msgid "Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings."
+msgstr "Ожидающие изменения межсетевого экрана отличаются от выполненных шагов. Они сохранены. Проверьте их перед применением любых настроек."
+
 msgid "Finish pending changes or client recovery first."
 msgstr "Сначала завершите применение изменений или восстановление клиента."
 

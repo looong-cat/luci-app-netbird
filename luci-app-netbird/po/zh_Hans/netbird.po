@@ -41,6 +41,9 @@ msgstr "未找到 NetBird 设备。"
 msgid "An active firewall4 ruleset is required."
 msgstr "需要已加载的 firewall4 规则。"
 
+msgid "Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings."
+msgstr "待应用的防火墙更改与已完成的步骤不一致，已保留这些更改。请在应用任何设置前检查。"
+
 msgid "Finish pending changes or client recovery first."
 msgstr "请先完成待处理的更改或客户端恢复。"
 

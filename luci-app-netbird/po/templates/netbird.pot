@@ -25,6 +25,9 @@ msgstr ""
 msgid "An active firewall4 ruleset is required."
 msgstr ""
 
+msgid "Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings."
+msgstr ""
+
 msgid "Finish pending changes or client recovery first."
 msgstr ""
 

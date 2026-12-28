@@ -100,12 +100,16 @@ async function verify(plan) {
 // Only use the current LuCI session. rpcd keeps the rollback deadline even
 // when the browser disappears. Never confirm based on connectivity polling.
 async function install(args, shown) {
-	var staged = false, applied = false, delta, plan;
+	var staged = { remove: [], sections: {} }, applied = false, plan;
 	async function discard() {
 		if (applied) await rollback();
 		var now = (await changes()).changes || {};
-		if (staged && JSON.stringify(now.firewall) === delta)
+		// rpcd reverts the entire package, so never discard a mixed delta.
+		if (now.firewall && now.firewall.length) {
+			if (JSON.stringify(now.firewall) !== expectedDelta(staged))
+				throw new Error(_('Pending firewall changes differ from the completed steps. They were kept. Review them before applying any settings.'));
 			await revert('firewall');
+		}
 		if (plan && plan.policy) await release(plan.sections.nb_guard.values.path);
 	}
 	try {
@@ -114,18 +118,17 @@ async function install(args, shown) {
 		if (plan.unchanged || plan.previous !== shown.previous || plan.dnat !== shown.dnat || plan.includes !== shown.includes || expectedDelta(plan, true) !== expectedDelta(shown, true))
 			throw new Error(reasons.pending);
 		if (Object.keys((await changes()).changes || {}).length) throw new Error(reasons.pending);
-		delta = expectedDelta(plan);
 		for (var name of plan.remove) {
 			await remove('firewall', name);
-			staged = true;
+			staged.remove.push(name);
 		}
 		for (var key of Object.keys(plan.sections)) {
 			var s = plan.sections[key];
 			await add('firewall', s.type, key, s.values);
-			staged = true;
+			staged.sections[key] = s;
 		}
 		var pending = (await changes()).changes || {};
-		if (JSON.stringify(pending.firewall) !== delta || Object.keys(pending).length !== 1)
+		if (JSON.stringify(pending.firewall) !== expectedDelta(plan) || Object.keys(pending).length !== 1)
 			throw new Error(reasons.pending);
 		await apply(true, 90);
 		applied = true;
