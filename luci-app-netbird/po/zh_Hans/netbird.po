@@ -26,6 +26,126 @@ msgstr "OpenWrt 清单（可选）"
 msgid "Confirmed"
 msgstr "已确认"
 
+msgid "An independent NetBird input ACL is required for each address family."
+msgstr "每个地址族都需要独立的 NetBird 入站访问控制规则。"
+
+msgid "Verify the local addresses on the NetBird device."
+msgstr "请核对 NetBird 设备的本地地址。"
+
+msgid "The selected NetBird client must be running and verified."
+msgstr "所选 NetBird 客户端必须运行并通过验证。"
+
+msgid "The NetBird device is absent."
+msgstr "未找到 NetBird 设备。"
+
+msgid "An active firewall4 ruleset is required."
+msgstr "需要已加载的 firewall4 规则。"
+
+msgid "Finish pending changes or client recovery first."
+msgstr "请先完成待处理的更改或客户端恢复。"
+
+msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
+msgstr "已卸载的流量可能绕过新限制。请先禁用流量卸载并等待现有连接结束。"
+
+msgid "The proposed firewall rules failed validation."
+msgstr "新防火墙规则未通过验证。"
+
+msgid "The loaded rules could not be verified."
+msgstr "无法验证已加载的规则。"
+
+msgid "The protected device name has changed."
+msgstr "受保护的设备名称已更改。"
+
+msgid "A manual NetBird firewall policy was detected."
+msgstr "检测到手动配置的 NetBird 防火墙规则。"
+
+msgid "The existing policy or fragment was modified."
+msgstr "现有策略或规则文件已被修改。"
+
+msgid "Another zone already uses this device."
+msgstr "其他区域已使用此设备。"
+
+msgid "Remove routing before enabling management access."
+msgstr "请先移除路由配置，再启用管理访问。"
+
+msgid "Verify access"
+msgstr "验证访问"
+
+msgid "Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying."
+msgstr "请新建 SSH 或网页连接，成功后再在此确认。若未确认，rpcd 将在应用后 90 秒回滚。"
+
+msgid "Roll back"
+msgstr "回滚"
+
+msgid "New connection works"
+msgstr "新连接正常"
+
+msgid "Local NetBird addresses"
+msgstr "NetBird 本地地址"
+
+msgid "Trusted TCP sources (IP or CIDR)"
+msgstr "可信 TCP 来源（IP 或 CIDR）"
+
+msgid "TCP ports"
+msgstr "TCP 端口"
+
+msgid "Echo sources (IP or CIDR)"
+msgstr "回显请求来源（IP 或 CIDR）"
+
+msgid "Unmanaged"
+msgstr "不管理"
+
+msgid "Router management only"
+msgstr "仅管理路由器"
+
+msgid "Preview changes"
+msgstr "预览更改"
+
+msgid "No changes."
+msgstr "没有更改。"
+
+msgid "Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access."
+msgstr "仅允许列出的来源访问路由器。禁止双向转发。空列表表示拒绝访问。"
+
+msgid "Removing the policy also removes the input and transit restrictions."
+msgstr "移除策略也会移除入站和转发限制。"
+
+msgid "This session may disconnect. Keep independent access available."
+msgstr "当前会话可能断开。请保留独立的管理通道。"
+
+msgid "Includes: %d"
+msgstr "包含文件数：%d"
+
+msgid "DNAT detected"
+msgstr "检测到 DNAT"
+
+msgid "Apply firewall changes"
+msgstr "应用防火墙更改"
+
+msgid "Firewall mode"
+msgstr "防火墙模式"
+
+msgid "Filter active"
+msgstr "过滤器已启用"
+
+msgid "Filter not verified"
+msgstr "过滤器未验证"
+
+msgid "Routing detected"
+msgstr "检测到路由配置"
+
+msgid "Allow input and forwarding on the NetBird zone and enable masquerading?"
+msgstr "允许 NetBird 区域入站和转发流量并启用地址伪装？"
+
+msgid "Enable the selected forwarding directions and create a permissive zone if missing?"
+msgstr "启用所选转发方向，并在区域不存在时创建允许流量的区域？"
+
+msgid "Firewall policy conflict. Review the Network tab."
+msgstr "防火墙策略冲突。请检查网络选项卡。"
+
+msgid "Invalid firewall policy or unavailable storage."
+msgstr "防火墙策略无效或存储空间不可用。"
+
 msgid "Unknown — insufficient evidence"
 msgstr "未知，信息不足"
 

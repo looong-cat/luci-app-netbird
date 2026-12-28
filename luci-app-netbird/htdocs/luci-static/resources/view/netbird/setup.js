@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 'use strict';
 'require view';
+'require view.netbird.management as management';
 'require rpc';
 'require ui';
 'require dom';
@@ -70,7 +71,8 @@ return view.extend({
 
 		// 顶部装配态块（refresh 用 dom.content 原地替换）。
 		var statusBox = E('div', {});
-		container.appendChild(statusBox);
+		var routing = E('div', {}, [statusBox]);
+		container.appendChild(management.render(statusRes && statusRes.data || {}, routing));
 
 		// ── Exit node 块（日常操作控件,放防火墙一次性装配之前）──────────────────
 		// 即时生效:选择状态由 netbird daemon 持久化,不进 UCI,与本页其他按钮同为
@@ -80,7 +82,8 @@ return view.extend({
 		this.renderExitNodes(exitRes);
 
 		// ── 一键配置块 ────────────────────────────────────────────────────────
-		container.appendChild(E('div', { 'class': 'cbi-section' }, [
+		container.appendChild(routing);
+		routing.appendChild(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('One-click setup')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Creates a dedicated firewall zone bound to the NetBird device so NetBird traffic can flow.')),
@@ -105,7 +108,7 @@ return view.extend({
 		this._cbL2N = E('input', { 'type': 'checkbox', 'id': 'nb-fwd-l2n' });
 		this._cbN2L = E('input', { 'type': 'checkbox', 'id': 'nb-fwd-n2l' });
 
-		container.appendChild(E('div', { 'class': 'cbi-section' }, [
+		routing.appendChild(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('LAN ↔ NetBird forwarding')),
 			E('div', { 'class': 'alert-message warning' }, [
 				E('strong', {}, _('Caution:')), ' ',
@@ -145,7 +148,7 @@ return view.extend({
 			'click': ui.createHandlerFn(self, 'handleTeardown')
 		}, _('Remove firewall zone'));
 
-		container.appendChild(E('div', { 'class': 'cbi-section' }, [
+		routing.appendChild(E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Remove automation')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Removes the NetBird firewall zone and both forwarding rules from OpenWrt. It does not stop the NetBird daemon or remove its wtX device; only the OpenWrt firewall plumbing is removed. Use this before uninstalling, or to undo the setup.')),
@@ -351,6 +354,7 @@ return view.extend({
 
 	// handleSetup — 一键建绑定 netbird 设备的 firewall zone（仅 setup_firewall_zone）。
 	handleSetup: function (ev) {
+		if (!window.confirm(_('Allow input and forwarding on the NetBird zone and enable masquerading?'))) return;
 		var self = this;
 		var btn = ev.currentTarget;
 		btn.classList.add('spinning');
@@ -378,6 +382,7 @@ return view.extend({
 		var btn = ev.currentTarget;
 		var l2n = !!(this._cbL2N && this._cbL2N.checked);
 		var n2l = !!(this._cbN2L && this._cbN2L.checked);
+		if ((l2n || n2l) && !window.confirm(_('Enable the selected forwarding directions and create a permissive zone if missing?'))) return;
 
 		btn.classList.add('spinning');
 		btn.disabled = true;

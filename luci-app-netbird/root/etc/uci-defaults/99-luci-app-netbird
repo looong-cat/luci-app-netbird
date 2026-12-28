@@ -140,33 +140,6 @@ else
 	logger -t "$TAG" "future schema ($SCHEMA_VERSION)，跳过处理（v2 迁移脚本在独立文件中实现）"
 fi
 
-# ── zone 设备直绑迁移（一次性,幂等）：旧版 network 接口 + zone(option network 绑定) → zone 设备绑定 ──
-# 背景：旧设计建 network.netbird(proto=none)接口 + zone `list network 'netbird'`
-# 引用它;reload network 会让 netifd flush 掉 wt0 的 overlay IP/对端子网路由(netbird 不自愈)→
-# 经 mesh 远程管理时硬锁死。改为 zone 直接 `list device` 绑定、不建 network 接口。
-# 升级机残留的旧 network.netbird 接口 = 潜在地雷:日后任何无关的 reload network 仍会 flush wt0。
-# 本段在安装/升级时一次性迁移:zone 改设备绑定 + 删旧 network 引用 + 删残留接口。
-# ⚠️ **只 reload firewall、绝不 reload network**:删 proto=none 接口若 reload network 会断
-# netbird;UCI-only 删除则 wt0 运行态此刻零中断(残留的 netifd adopt 留待下次自然 reload 协调)。
-# 幂等:迁移后 network.netbird 不存在 → 下次运行本段 if 为假 = no-op;新装(纯设备直绑)亦 no-op。
-if [ "$(uci -q get network.netbird 2>/dev/null)" = "interface" ]; then
-	# 设备名取设置接口名(netbird up 的事实源);非法回退 wt0(与 netbird.uc _nb_interface_name 同规则)
-	_nb_dev=$(uci -q get netbird.settings.interface_name 2>/dev/null)
-	echo "$_nb_dev" | grep -qE '^[a-zA-Z][a-zA-Z0-9_-]{0,14}$' || _nb_dev=wt0
-	# zone 存在则迁移到设备绑定(删旧 network 引用、重置 device 为单元素 list)
-	if [ "$(uci -q get firewall.netbird 2>/dev/null)" = "zone" ]; then
-		uci -q delete firewall.netbird.network 2>/dev/null
-		uci -q delete firewall.netbird.device 2>/dev/null
-		uci -q add_list firewall.netbird.device="$_nb_dev" 2>/dev/null
-		uci -q commit firewall 2>/dev/null
-	fi
-	# 删残留 network.netbird 接口(UCI-only,不 reload network)
-	uci -q delete network.netbird 2>/dev/null
-	uci -q commit network 2>/dev/null
-	/etc/init.d/firewall reload >/dev/null 2>&1
-	logger -t "$TAG" "迁移:删 network.netbird 接口 + zone 改设备绑定($_nb_dev),只 reload firewall"
-fi
-
 # ── 文件权限保护 ─────────────────────────────────────────────────────────────
 # preshared_key 字段要求 0600，防止非 root 用户读取
 chmod 0600 "$CONFIG_FILE"

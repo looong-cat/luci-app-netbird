@@ -194,3 +194,129 @@ msgstr "Восстановить официальный клиент"
 
 msgid "Both services are enabled. The package service will be disabled and stopped if running."
 msgstr "Включены обе службы. Автозапуск пакетной службы будет отключён. Если она работает, она будет остановлена."
+
+msgid "An independent NetBird input ACL is required for each address family."
+msgstr "Для каждого семейства адресов нужна отдельная входящая ACL NetBird."
+
+msgid "Verify the local addresses on the NetBird device."
+msgstr "Проверьте локальные адреса устройства NetBird."
+
+msgid "The selected NetBird client must be running and verified."
+msgstr "Выбранный клиент NetBird должен работать и пройти проверку."
+
+msgid "The NetBird device is absent."
+msgstr "Устройство NetBird отсутствует."
+
+msgid "An active firewall4 ruleset is required."
+msgstr "Требуются действующие правила firewall4."
+
+msgid "Finish pending changes or client recovery first."
+msgstr "Сначала завершите применение изменений или восстановление клиента."
+
+msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
+msgstr "Разгруженные потоки могут обходить новые ограничения. Отключите разгрузку и дождитесь завершения этих потоков."
+
+msgid "The proposed firewall rules failed validation."
+msgstr "Новые правила не прошли проверку."
+
+msgid "The loaded rules could not be verified."
+msgstr "Не удалось подтвердить загрузку правил."
+
+msgid "The protected device name has changed."
+msgstr "Имя защищённого устройства изменилось."
+
+msgid "A manual NetBird firewall policy was detected."
+msgstr "Обнаружены ручные правила NetBird."
+
+msgid "The existing policy or fragment was modified."
+msgstr "Конфигурация или файл правил изменены."
+
+msgid "Another zone already uses this device."
+msgstr "Устройство уже входит в другую зону."
+
+msgid "Remove routing before enabling management access."
+msgstr "Перед включением управления удалите настройки маршрутизации."
+
+msgid "Verify access"
+msgstr "Проверка доступа"
+
+msgid "Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying."
+msgstr "Откройте новое подключение по SSH или к веб-интерфейсу. Подтвердите здесь, только если оно работает. Без подтверждения rpcd отменит изменения через 90 секунд после применения."
+
+msgid "Roll back"
+msgstr "Откатить"
+
+msgid "New connection works"
+msgstr "Новое подключение работает"
+
+msgid "Local NetBird addresses"
+msgstr "Локальные адреса NetBird"
+
+msgid "Trusted TCP sources (IP or CIDR)"
+msgstr "Доверенные источники TCP (IP или CIDR)"
+
+msgid "TCP ports"
+msgstr "Порты TCP"
+
+msgid "Echo sources (IP or CIDR)"
+msgstr "Источники эхо-запросов (IP или CIDR)"
+
+msgid "Unmanaged"
+msgstr "Без управления"
+
+msgid "Router management only"
+msgstr "Только управление роутером"
+
+msgid "Routing"
+msgstr "Маршрутизация"
+
+msgid "Preview changes"
+msgstr "Предпросмотр изменений"
+
+msgid "No changes."
+msgstr "Изменений нет."
+
+msgid "Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access."
+msgstr "Доступ к роутеру получат только указанные источники. Транзит запрещён в обе стороны. Пустые списки запрещают доступ."
+
+msgid "Removing the policy also removes the input and transit restrictions."
+msgstr "При удалении правил исчезнут ограничения входящего и транзитного трафика."
+
+msgid "This session may disconnect. Keep independent access available."
+msgstr "Текущий сеанс может прерваться. Сохраните независимый доступ к роутеру."
+
+msgid "Includes: %d"
+msgstr "Подключено файлов: %d"
+
+msgid "DNAT detected"
+msgstr "Обнаружен DNAT"
+
+msgid "Cancel"
+msgstr "Отмена"
+
+msgid "Apply firewall changes"
+msgstr "Применить правила"
+
+msgid "Firewall mode"
+msgstr "Режим межсетевого экрана"
+
+msgid "Filter active"
+msgstr "Фильтр активен"
+
+msgid "Filter not verified"
+msgstr "Работа фильтра не подтверждена"
+
+msgid "Routing detected"
+msgstr "Обнаружена маршрутизация"
+
+msgid "Allow input and forwarding on the NetBird zone and enable masquerading?"
+msgstr "Разрешить входящий и транзитный трафик в зоне NetBird и включить маскарадинг?"
+
+msgid "Enable the selected forwarding directions and create a permissive zone if missing?"
+msgstr "Разрешить выбранные направления транзита и при необходимости создать зону с разрешающей политикой?"
+
+msgid "Firewall policy conflict. Review the Network tab."
+msgstr "Конфликт правил. Проверьте вкладку «Сеть»."
+
+msgid "Invalid firewall policy or unavailable storage."
+msgstr "Проверьте параметры правил и свободное место."

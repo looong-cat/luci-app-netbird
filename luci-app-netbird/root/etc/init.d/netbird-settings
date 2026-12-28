@@ -322,40 +322,6 @@ _render_and_apply() {
 	return $rc
 }
 
-# ── 接口名变更 → 同步 netbird firewall zone 的 device（zone 设备直绑设计;避免修死引用断网）─────
-# 背景：interface_name 是单一事实源，被两处消费：
-#   (a) 本脚本 netbird up --interface-name <name>（daemon 据此命名 WG 设备 wt0/wt3…）；
-#   (b)「网络」Tab 的 setup_firewall_zone 把它写成 firewall.netbird 的 `list device`。
-# 在「设置」页改接口名只走 (a)，(b) 不自动跟随 → zone 仍绑旧设备名(iifname 匹配不到新设备)，
-# 内网互通失效。本函数把 (b) 同步到当前接口名，自动消除 desync。
-#
-# zone 直接设备绑定(不建 network 接口),**不再有 network.netbird 接口**。故本函数
-# 只改 firewall.netbird.device + **只 reload firewall、绝不 reload network** → 即便接口名
-# 变更也零 flush(旧版还要 reload network 才能让接口 device 跟随,会 flush wtX;现彻底消除)。
-#
-# 写入约定：
-#   - 仅当 firewall.netbird zone **已存在**（用户在「网络」Tab 建过）才同步；不存在不创建（尊重 opt-in）；
-#   - 本函数只改 device 一个 list option（delete + add_list 重置为单元素）；zone 创建仍归 netbird.uc；
-#   - device 已一致则免动（普通设置保存不触发 firewall reload）。
-# 调用时机（关键）：在 _render_and_apply（netbird down→up）**之前**调用，让 netbird 在 fw
-#   变更**之后**才最后 re-establish——否则 fw reload 打断 netbird 转发、需手动 down/up 才恢复
-#   。fw4 用 iifname 按名匹配，新设备未建也能先配好 zone。
-_sync_openwrt_zone_device() {
-	local want="$1" cur
-	# 接口名格式校验（与 settings.js / netbird.uc _nb_interface_name 同规则），非法不写 UCI
-	echo "$want" | grep -qE '^[a-zA-Z][a-zA-Z0-9_-]{0,14}$' || return 0
-	# 仅同步已存在的 netbird firewall zone（opt-in；未建则与 OpenWRT 网络无关）
-	[ "$(uci -q get firewall.netbird 2>/dev/null)" = "zone" ] || return 0
-	cur="$(uci -q get firewall.netbird.device 2>/dev/null)"
-	[ "$cur" = "$want" ] && return 0
-	# device 是 list option：先删后 add_list 重置为单元素，确保不残留旧设备名。
-	uci -q delete firewall.netbird.device 2>/dev/null
-	uci -q add_list firewall.netbird.device="$want" || return 0
-	uci -q commit firewall
-	/etc/init.d/firewall reload >/dev/null 2>&1
-	logger -t "$TAG" "synced firewall.netbird.device: ${cur:-<unset>} -> $want"
-}
-
 # ── procd 钩子 ────────────────────────────────────────────────────────────────
 # config-only：无 daemon instance（daemon 生命周期归上游 /etc/init.d/netbird）。
 # 关键：**不要**在 start_service 里 procd_open_service/procd_close_service —— rc.common 的
@@ -430,6 +396,18 @@ reload_service() {
 		fi
 	fi
 
+	# Never move a firewall binding during a settings reload.
+	local owner bound
+	for owner in nb_policy nb_route; do
+		_bool service_enabled 0 || break
+		uci -q get "firewall.$owner" >/dev/null || continue
+		bound="$(uci -q get "firewall.$owner.device")"
+		[ "$bound" = "$(_get interface_name wt0)" ] || return 1
+		if [ "$owner" = nb_policy ]; then
+			_bool enable_firewall 0 || return 1
+		fi
+	done
+
 	# service_enabled=0：断开 + 停 + disable daemon，不 apply up。默认开(0)。
 	if ! _bool service_enabled 0; then
 		logger -t "$TAG" "service_enabled=0: down + stop + disable netbird daemon"
@@ -478,12 +456,6 @@ reload_service() {
 		return 0
 	fi
 	rm -f "$NB_SETTINGS_PENDING"
-
-	# 先把 netbird firewall zone 的 device 同步到当前接口名（+ 重载 firewall;设备直绑不动 network），
-	# **再** _render_and_apply 让 netbird 最后 down→up 重建。顺序关键：netbird 必须在 fw 变更
-	# **之后**才 re-establish，否则 fw reload 打断转发、需手动 down/up 才恢复。
-	# 仅接口名变更时才真正动 firewall（device 一致则 no-op）。
-	_sync_openwrt_zone_device "$(_get interface_name wt0)"
 
 	# 渲染 + 应用 up flags；捕获真实退出码并透传（失败码上抛）。
 	_render_and_apply "$bin"

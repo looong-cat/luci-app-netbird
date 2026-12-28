@@ -32,6 +32,7 @@ import * as uci from 'uci';
 const _LIB = getenv('NBLIB') || '/usr/share/rpcd/ucode/lib';
 const _NB_JOURNAL = '/usr/share/netbird/bin/.transaction';
 let _shell    = loadfile(_LIB + '/shell.uc')();
+let _fw_policy = loadfile(_LIB + '/management.uc')();
 let _asu      = loadfile(_LIB + '/asu.uc')();
 let _paths    = loadfile(_LIB + '/paths.uc')();
 let _envelope = loadfile(_LIB + '/envelope.uc')();
@@ -1051,6 +1052,7 @@ function _ensure_forwarding(c, name, src, dest) {
     c.set('firewall', name, 'forwarding');
     c.set('firewall', name, 'src', src);
     c.set('firewall', name, 'dest', dest);
+    c.set('firewall', 'nb_route', name, '1');
     return 'created';
 }
 
@@ -1061,6 +1063,7 @@ function _remove_forwarding(c, name, src, dest) {
     if (!_fwd_exists(c, name, src, dest))
         return 'absent';
     c.delete('firewall', name);
+    c.delete('firewall', 'nb_route', name);
     return 'removed';
 }
 
@@ -1072,10 +1075,15 @@ function _remove_forwarding(c, name, src, dest) {
 // **不写任何 forwarding**（forwarding 默认全关,由 setup_forwarding opt-in）。绝不触碰
 // lan/wan 等既有 zone。幂等：固定 named section,重复调用结果一致。
 function _do_setup_firewall_zone() {
+    if (!_fw_policy.guard(uci.cursor(), _nb_interface_name()))
+        return err(CODE.INVALID_INPUT, 'Firewall policy conflict. Review the Network tab.');
     let iface = _nb_interface_name();
     let c = uci.cursor();
     let existed = (c.get('firewall', _NB_ZONE_SECTION) == 'zone');
 
+    c.set('firewall', 'nb_route', 'nb_route');
+    c.set('firewall', 'nb_route', 'owner', 'luci_netbird_v1');
+    c.set('firewall', 'nb_route', 'device', iface);
     c.set('firewall', _NB_ZONE_SECTION, 'zone');
     c.set('firewall', _NB_ZONE_SECTION, 'name', 'netbird');
     c.set('firewall', _NB_ZONE_SECTION, 'input', 'ACCEPT');
@@ -1197,6 +1205,8 @@ function _flush_reconnect_conntrack() {
 // _do_setup_firewall_zone 只 reload firewall(zone 设备绑定,无 network 接口),
 // 故全程**不 reload network、零 flush**——开转发对 wt0 数据面零中断(根治远程锁死)。
 function _do_setup_forwarding(req) {
+    if (!_fw_policy.guard(uci.cursor(), _nb_interface_name()))
+        return err(CODE.INVALID_INPUT, 'Firewall policy conflict. Review the Network tab.');
     let a = (req != null && req.args != null) ? req.args : (req || {});
     let want_l2n = !!a.lan_to_netbird;
     let want_n2l = !!a.netbird_to_lan;
@@ -1207,7 +1217,8 @@ function _do_setup_forwarding(req) {
     if (want_l2n || want_n2l) {
         let cc = uci.cursor();
         if (cc.get('firewall', _NB_ZONE_SECTION) != 'zone') {
-            _do_setup_firewall_zone();
+            let setup = _do_setup_firewall_zone();
+            if (!setup.ok) return setup;
             auto_created_zone = true;
         }
     }
@@ -1253,6 +1264,7 @@ function _do_get_automation_status() {
             zone_device = dev;
     }
     return ok({
+        ..._fw_policy.status(c, _nb_interface_name()),
         zone_exists: zone_exists,
         zone_device: zone_device,
         lan_to_netbird: _fwd_exists(c, _NB_FWD_L2N, 'lan', 'netbird'),
@@ -1266,16 +1278,9 @@ function _do_get_automation_status() {
 // （与 setup_* 同一红线）。删的是「OpenWRT 对 wtX 的封装/分区」，**不杀 netbird daemon
 // 自管的 wtX 内核网卡**（zone 删除只 reload firewall,撤规则,不动设备/IP/route）。
 //
-// 旧版残留清理（兼容旧 network 接口设计）：旧设计曾建 `network.netbird`(proto=none)接口,升级到
-// zone 设备直绑后的 box 可能残留。本函数防御性删它(仅 type=interface);新装(纯 zone 设备直绑)无此 section = no-op。
-// ⚠️ **故意不 reload network**：proto=none 接口删除 + reload network 会让
-// netifd 释放它先前 adopt 的 wtX → admin-down 设备 + flush overlay IP/route → 断 netbird
-// 数据面（netbird 不自愈）。只删 UCI + commit,wtX 运行态此刻零中断,留待下次自然 reload/reboot
-// 由 netifd 协调。zone 设备直绑设计的 zone 不依赖该接口(设备直绑),删它不影响 zone/forwarding。
-//
-// 顺序（先删依赖方）：forwarding（引用 zone）→ zone → 旧版残留 interface。
-// 幂等：每步均 type-guard，删不存在 = no-op。
 function _do_teardown_automation() {
+    if (!_fw_policy.guard(uci.cursor(), _nb_interface_name()))
+        return err(CODE.INVALID_INPUT, 'Firewall policy conflict. Review the Network tab.');
     let c = uci.cursor();
 
     // 1. 删两条 forwarding（仅我们这条特定 src/dest，_remove_forwarding 已 type-guard）
@@ -1286,20 +1291,14 @@ function _do_teardown_automation() {
     let zone_existed = (c.get('firewall', _NB_ZONE_SECTION) == 'zone');
     if (zone_existed)
         c.delete('firewall', _NB_ZONE_SECTION);
+    c.delete('firewall', 'nb_route');
     _uci_commit(c, 'firewall');
-
-    // 3. 旧版残留：删 network.netbird 接口（仅当确是 interface type;**不 reload network**,见上）。
-    let iface_existed = (c.get('network', _NB_IFACE_SECTION) == 'interface');
-    if (iface_existed) {
-        c.delete('network', _NB_IFACE_SECTION);
-        _uci_commit(c, 'network');
-    }
 
     // 只 reload firewall（撤 netbird zone 规则,安全相关;reload network 会断 netbird,故意不做）。
     let reloaded = _run_reload('firewall');
 
     return ok({
-        interface_removed: iface_existed,   // 仅旧版残留 box 为 true
+        interface_removed: false,
         zone_removed: zone_existed,
         lan_to_netbird_action: r_l2n,   // 'removed' | 'absent'
         netbird_to_lan_action: r_n2l,
@@ -2319,6 +2318,22 @@ function _trusted_binary(path, supplied, cache) {
     if (cache.trust[key] == null)
         cache.trust[key] = _check_binary_trust(path, supplied, cache);
     return cache.trust[key];
+}
+
+function _management_plan(req, prepare) {
+    let c = uci.cursor(), a = req.args, dev = _nb_interface_name();
+    let reason = null;
+    if (binary_fs.lstat(_NB_JOURNAL) || binary_fs.lstat(_NB_BINOP_LOCK))
+        reason = 'pending';
+    else if (a.mode == 'management_only') {
+        let path = _paths.selected_path(), probe = probe_running_via_ubus();
+        if (!path || !probe.running || probe.error || probe.conflict ||
+            probe.name != _paths.service_name(path) || !_same_inode(_local_daemon(probe), path) ||
+            !_trusted_binary(path, null, null))
+            reason = 'provider';
+    }
+    try { return ok(_fw_policy.plan(c, dev, a, prepare, reason)); }
+    catch (e) { return err(CODE.INVALID_INPUT, 'Invalid firewall policy or unavailable storage.'); }
 }
 
 // The experimental Anapa package owned both the launcher and its link.
@@ -4138,6 +4153,18 @@ let services = {
         // get_automation_status — OpenWRT 装配态（纯读 UCI，任何态 ok:true）。
         // 供 Network Tab 顶部显示：接口/zone 是否已创建、两向 forwarding 当前状态。
         // ACL: 方法名已加入 read.ubus.luci.netbird（一字不差）。
+        preview_management: {
+            args: { mode: '', local: '', tcp: '', echo: '', ports: '' },
+            call: _safe(req => _management_plan(req, false)),
+        },
+        release_management: {
+            args: { path: '' },
+            call: _safe(req => ok({ removed: _fw_policy.release(req.args.path) })),
+        },
+        prepare_management: {
+            args: { mode: '', local: '', tcp: '', echo: '', ports: '' },
+            call: _safe(req => _management_plan(req, true)),
+        },
         get_automation_status: {
             args: {},
             call: _safe(_do_get_automation_status),
@@ -4382,7 +4409,7 @@ let services = {
         // 安全红线见各 _do_* 注释。注：zone 设备直绑设计已移除 setup_network（zone 直接 list device 绑定）。
         setup_firewall_zone:   { args: {},  call: _safe(_do_setup_firewall_zone) },
         setup_forwarding:      { args: { lan_to_netbird: false, netbird_to_lan: false }, call: _safe(_do_setup_forwarding) },
-        // teardown_automation — setup_* 逆操作（删 zone+两条 forwarding + 旧版残留 iface，幂等，
+        // teardown_automation — setup_* 逆操作（删 zone+两条 forwarding，幂等，
         // 绝不碰 lan/wan，不杀 wtX 设备）。破坏性 → 前端二次确认。ACL: 已加入 write.ubus.luci.netbird。
         teardown_automation:   { args: {},  call: _safe(_do_teardown_automation) },
 

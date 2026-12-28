@@ -10,6 +10,126 @@ msgstr ""
 msgid "Confirmed"
 msgstr ""
 
+msgid "An independent NetBird input ACL is required for each address family."
+msgstr ""
+
+msgid "Verify the local addresses on the NetBird device."
+msgstr ""
+
+msgid "The selected NetBird client must be running and verified."
+msgstr ""
+
+msgid "The NetBird device is absent."
+msgstr ""
+
+msgid "An active firewall4 ruleset is required."
+msgstr ""
+
+msgid "Finish pending changes or client recovery first."
+msgstr ""
+
+msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
+msgstr ""
+
+msgid "The proposed firewall rules failed validation."
+msgstr ""
+
+msgid "The loaded rules could not be verified."
+msgstr ""
+
+msgid "The protected device name has changed."
+msgstr ""
+
+msgid "A manual NetBird firewall policy was detected."
+msgstr ""
+
+msgid "The existing policy or fragment was modified."
+msgstr ""
+
+msgid "Another zone already uses this device."
+msgstr ""
+
+msgid "Remove routing before enabling management access."
+msgstr ""
+
+msgid "Verify access"
+msgstr ""
+
+msgid "Open a new SSH or web connection now. Confirm here only if it works. Otherwise rpcd rolls back 90 seconds after applying."
+msgstr ""
+
+msgid "Roll back"
+msgstr ""
+
+msgid "New connection works"
+msgstr ""
+
+msgid "Local NetBird addresses"
+msgstr ""
+
+msgid "Trusted TCP sources (IP or CIDR)"
+msgstr ""
+
+msgid "TCP ports"
+msgstr ""
+
+msgid "Echo sources (IP or CIDR)"
+msgstr ""
+
+msgid "Unmanaged"
+msgstr ""
+
+msgid "Router management only"
+msgstr ""
+
+msgid "Preview changes"
+msgstr ""
+
+msgid "No changes."
+msgstr ""
+
+msgid "Only listed sources may reach this router. Transit is blocked in both directions. Empty lists deny access."
+msgstr ""
+
+msgid "Removing the policy also removes the input and transit restrictions."
+msgstr ""
+
+msgid "This session may disconnect. Keep independent access available."
+msgstr ""
+
+msgid "Includes: %d"
+msgstr ""
+
+msgid "DNAT detected"
+msgstr ""
+
+msgid "Apply firewall changes"
+msgstr ""
+
+msgid "Firewall mode"
+msgstr ""
+
+msgid "Filter active"
+msgstr ""
+
+msgid "Filter not verified"
+msgstr ""
+
+msgid "Routing detected"
+msgstr ""
+
+msgid "Allow input and forwarding on the NetBird zone and enable masquerading?"
+msgstr ""
+
+msgid "Enable the selected forwarding directions and create a permissive zone if missing?"
+msgstr ""
+
+msgid "Firewall policy conflict. Review the Network tab."
+msgstr ""
+
+msgid "Invalid firewall policy or unavailable storage."
+msgstr ""
+
 msgid "Unknown — insufficient evidence"
 msgstr ""
 
