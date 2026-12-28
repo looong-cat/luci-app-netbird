@@ -1,0 +1,13 @@
+{%
+	// Private utpl process. Use the installed template and module unchanged.
+	let dir = getenv('NB_FW_DIR');
+	let config = require('uci'), open = config.cursor, isolated;
+	config.cursor = function() {
+		isolated = open(dir, dir + '/delta');
+		return isolated;
+	};
+	include('/usr/share/firewall4/main.uc');
+	if (!isolated || !isolated.get('firewall', '@defaults[0]'))
+		die('Unsupported fw4 cursor');
+	print('\n# nb-private-cursor\n');
+%}

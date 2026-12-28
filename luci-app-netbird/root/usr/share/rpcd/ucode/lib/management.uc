@@ -145,10 +145,10 @@ function edit(c, remove, sections) {
 
 // fw4 has no --confdir. Run its installed print template against a private
 // cursor. Never invoke "start" or update the live fw4 state file here.
-function candidate(remove, sections) {
+function candidate(remove, sections, diagnostic) {
     let tmp = '/tmp/nb-fw.' + trim(fs.readfile('/proc/sys/kernel/random/uuid'));
     check(fs.mkdir(tmp, 0700));
-    let valid = false;
+    let valid = false, failure = 'candidate';
     try {
         check(fs.writefile(tmp + '/firewall', fs.readfile('/etc/config/firewall')));
         let c = uci.cursor(tmp, tmp + '/delta');
@@ -157,15 +157,12 @@ function candidate(remove, sections) {
         edit(c, remove, sections);
         check(c.commit('firewall'));
         for (let name, s in sections) check(matches(c, name, s));
-        let lib = fs.readfile('/usr/share/ucode/fw4.uc');
-        let main = fs.readfile('/usr/share/firewall4/main.uc');
-        check(index(lib, 'this.cursor = uci.cursor();') >= 0 && index(main, 'require("fw4")') >= 0);
-        check(fs.writefile(tmp + '/fw4.uc', replace(lib, 'this.cursor = uci.cursor();',
-            'this.cursor = uci.cursor("' + tmp + '", "' + tmp + '/delta");')));
-        check(fs.writefile(tmp + '/main.uc', replace(main, 'require("fw4")', 'loadfile("' + tmp + '/fw4.uc", {raw_mode:true})()')));
-        check(fs.symlink('/usr/share/firewall4/templates', tmp + '/templates'));
-        let out = check(readcmd('ACTION=print utpl -S ' + tmp + '/main.uc'));
-        check(index(out, 'table inet fw4') >= 0);
+        let adapter = (getenv('NBLIB') || '/usr/share/rpcd/ucode/lib') + '/fw4-candidate.ut';
+        check(fs.symlink(adapter, tmp + '/print.ut'));
+        failure = 'fw4_adapter';
+        let out = check(readcmd('NB_FW_DIR=' + tmp + ' ACTION=print utpl -S ' + tmp + '/print.ut'));
+        check(index(out, 'table inet fw4') >= 0 && index(out, '# nb-private-cursor') >= 0);
+        failure = 'candidate';
         if (sections.nb_guard) {
             check(length(split(out, sections.nb_guard.values.path)) == 2 && index(out, 'chain input_nb_local') >= 0);
             for (let name, s in sections)
@@ -174,7 +171,17 @@ function candidate(remove, sections) {
         check(fs.writefile(tmp + '/rules', out));
         valid = system('nft -c -f ' + tmp + '/rules >/dev/null 2>&1') == 0;
     } catch (e) { valid = false; }
-    for (let file in ['delta/firewall', 'firewall', 'main.uc', 'fw4.uc', 'templates', 'rules'])
+    if (!valid && diagnostic) {
+        diagnostic.blocked = failure;
+        if (sections.nb_guard && failure == 'candidate') {
+            // Distinguish an unavailable fib expression from general nft failure.
+            let probe = 'add table inet nb_probe; add chain inet nb_probe check; add rule inet nb_probe check ';
+            if (system("nft -c '" + probe + "drop' >/dev/null 2>&1") == 0 &&
+                system("nft -c '" + probe + "fib daddr type != local drop' >/dev/null 2>&1") != 0)
+                diagnostic.blocked = 'fib';
+        }
+    }
+    for (let file in ['delta/firewall', 'firewall', 'print.ut', 'rules'])
         fs.unlink(tmp + '/' + file);
     fs.rmdir(tmp + '/delta');
     fs.rmdir(tmp);
@@ -198,7 +205,7 @@ function conflicts(c, dev, old) {
             s.src == zone || s.dest == zone) bad = 'ownership';
         if (t == 'defaults')
             for (let flag in [s.flow_offloading, s.flow_offloading_hw])
-                if (match(flag || '', /^(1|true|yes|on)$/i)) bad = 'offload';
+                if (match(flag || '', /^(1|true|yes|on)$/i)) bad ||= 'offload';
         if (t == 'redirect') dnat = true;
         if (t == 'zone') {
             if (s.name == 'netbird' || n == 'netbird') routing = true;
@@ -225,16 +232,35 @@ function conflicts(c, dev, old) {
     return { conflict: bad, dnat, includes, routing };
 }
 
+function inputACL(items, dev, family) {
+    let name = 'netbird-acl-input-filter', chain = false, jumped = false;
+    for (let item in items) {
+        let c = item.chain, r = item.rule;
+        if (c) {
+            if (chain || c.family != family || c.table != 'netbird' || c.name != name ||
+                c.type != 'filter' || c.hook != 'input') return false;
+            chain = true;
+        } else if (r) {
+            if (!chain || r.family != family || r.table != 'netbird' || r.chain != name ||
+                type(r.expr) != 'array') return false;
+            let expr = filter(r.expr, x => !('counter' in x));
+            let m = expr[0]?.match;
+            if (length(expr) != 2 || m?.op != '==' || m.left?.meta?.key != 'iifname' ||
+                type(m.right) != 'string' || index(m.right, '*') >= 0) return false;
+            if (m.right != dev) continue;
+            if (jumped) return 'drop' in expr[1];
+            if (expr[1]?.jump?.target != 'netbird-acl-input-rules') return false;
+            jumped = true;
+        } else if (!item.metainfo) return false;
+    }
+    return false;
+}
+
 function acl(dev, family) {
-    // NetBird owns this separate table. A broad allow in inet fw4 is not
-    // evidence of an independent ACL. Require the device jump AND final drop.
-    let chain = readcmd('nft list chain ' + family + ' netbird netbird-acl-input-filter');
-    if (!chain || index(chain, 'hook input ') < 0) return false;
-    let prefix = 'iifname "' + dev + '" ';
-    let rules = filter(map(split(chain, '\n'), x => trim(x)), x => length(x) && x != '}' &&
-        !match(x, /^(table |chain |type filter )/));
-    return length(rules) == 2 && rules[0] == prefix + 'jump netbird-acl-input-rules' &&
-        rules[1] == prefix + 'drop';
+    try {
+        let out = readcmd('nft -j list chain ' + family + ' netbird netbird-acl-input-filter');
+        return !!out && inputACL(json(out).nftables, dev, family);
+    } catch (e) { return false; }
 }
 
 function status(c, dev) {
@@ -259,7 +285,7 @@ function status(c, dev) {
     if (table == null) s.unknown = 'fw4';
     else {
         if (index(table, 'nb_mgmt') >= 0 || index(readcmd('nft list tables') || '', ' nb_mgmt') >= 0) s.conflict = 'manual';
-        if (index(table, 'flowtable ') >= 0) s.conflict = 'offload';
+        if (index(table, 'flowtable ') >= 0) s.conflict ||= 'offload';
         if (index(table, 'dnat ') >= 0) s.dnat = true;
         let present = index(table, 'chain nb_ingress {') >= 0;
         // fw4 flushes its table on reload, leaving empty chain shells.
@@ -301,9 +327,14 @@ function guard(c, dev) {
 }
 
 function ready(c, s, p) {
-    if (s.conflict || s.routing) return s.conflict || 'routing';
     if (dirty()) return 'pending';
-    if (!p) return s.fw4 ? null : 'fw4';
+    if (!p) {
+        // Removing a verified policy cannot admit new offloaded flows into it.
+        if (s.conflict && s.conflict != 'offload') return s.conflict;
+        if (!s.policy) return 'ownership';
+        return s.fw4 ? null : 'fw4';
+    }
+    if (s.conflict || s.routing) return s.conflict || 'routing';
     if (s.unknown) return s.unknown;
     if (index(['1', null], c.get('netbird', 'settings', 'enable_firewall')) < 0 ||
         (!length(p.local) && !acl(p.device, 'ip') && !acl(p.device, 'ip6'))) return 'acl';
@@ -343,9 +374,10 @@ function plan(c, dev, a, prepare, provider) {
         f.close();
         if (n != length(next.fragment)) { fs.unlink(path); die('write'); }
     }
-    if (!candidate(remove, next.sections) || dirty()) {
+    let diagnostic = { blocked:'pending' };
+    if (!candidate(remove, next.sections, diagnostic) || dirty()) {
         if (p) fs.unlink(path);
-        return { blocked:'candidate' };
+        return diagnostic;
     }
     return result;
 }
@@ -365,4 +397,4 @@ function release(path) {
     return fs.unlink(path);
 }
 
-return { normalize, render, candidate, owned, edit, status, guard, plan, release };
+return { normalize, render, inputACL, candidate, owned, edit, status, guard, plan, release };

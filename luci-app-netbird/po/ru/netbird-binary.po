@@ -216,6 +216,12 @@ msgstr "Сначала завершите применение изменени�
 msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
 msgstr "Разгруженные потоки могут обходить новые ограничения. Отключите разгрузку и дождитесь завершения этих потоков."
 
+msgid "This firewall4 version could not render an isolated configuration."
+msgstr "Эта версия firewall4 не смогла обработать изолированную конфигурацию."
+
+msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
+msgstr "Ядро не может проверить правила nftables с fib. Проверьте модули nft_fib."
+
 msgid "The proposed firewall rules failed validation."
 msgstr "Новые правила не прошли проверку."
 

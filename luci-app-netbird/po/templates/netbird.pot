@@ -31,6 +31,12 @@ msgstr ""
 msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
 msgstr ""
 
+msgid "This firewall4 version could not render an isolated configuration."
+msgstr ""
+
+msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
+msgstr ""
+
 msgid "The proposed firewall rules failed validation."
 msgstr ""
 

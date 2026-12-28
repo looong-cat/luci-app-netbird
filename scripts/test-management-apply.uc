@@ -43,6 +43,8 @@ for (let action in ['rollback', 'timeout', 'confirm']) {
     print(action, ' OK\n');
 }
 assert(m.release(before));
+assert(system('uci set firewall.@defaults[0].flow_offloading=1 && uci commit firewall') == 0);
+assert(m.plan(uci.cursor(), 'mesh0', {mode:'management_only'}, false, null).blocked == 'offload');
 let exitPlan = request('luci.netbird', 'prepare_management', { mode:'unmanaged' }).data;
 assert(exitPlan.remove, exitPlan.blocked || 'exit');
 for (let section in exitPlan.remove)
@@ -50,7 +52,7 @@ for (let section in exitPlan.remove)
 request('uci','apply',{rollback:true, timeout:45});
 sleep(5000);
 let cleared = request('luci.netbird', 'get_automation_status', {}).data;
-assert(cleared.mode == 'unmanaged' && !cleared.conflict && cleared.rules_active === false, 'exit runtime');
+assert(cleared.mode == 'unmanaged' && cleared.conflict == 'offload' && cleared.rules_active === false, 'exit runtime');
 request('uci','rollback',{});
 sleep(5000);
 assert(current() == path, 'exit rollback');

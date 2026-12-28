@@ -47,6 +47,12 @@ msgstr "请先完成待处理的更改或客户端恢复。"
 msgid "Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first."
 msgstr "已卸载的流量可能绕过新限制。请先禁用流量卸载并等待现有连接结束。"
 
+msgid "This firewall4 version could not render an isolated configuration."
+msgstr "此版本的 firewall4 无法生成隔离配置的规则。"
+
+msgid "The kernel cannot check nftables fib rules. Check the nft_fib modules."
+msgstr "内核无法检查 nftables 的 fib 规则。请检查 nft_fib 模块。"
+
 msgid "The proposed firewall rules failed validation."
 msgstr "新防火墙规则未通过验证。"
 

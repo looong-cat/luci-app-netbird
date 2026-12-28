@@ -28,6 +28,8 @@ var reasons = {
 	fw4: _('An active firewall4 ruleset is required.'),
 	pending: _('Finish pending changes or client recovery first.'),
 	offload: _('Offloaded connections may bypass new restrictions. Disable offloading and drain existing flows first.'),
+	fw4_adapter: _('This firewall4 version could not render an isolated configuration.'),
+	fib: _('The kernel cannot check nftables fib rules. Check the nft_fib modules.'),
 	candidate: _('The proposed firewall rules failed validation.'),
 	runtime: _('The loaded rules could not be verified.'),
 	rename: _('The protected device name has changed.'),
@@ -66,11 +68,30 @@ function diff(plan) {
 	return lines.join('\n');
 }
 
+// rpcd records named sections as set, with one list-add per element.
+// Keep ordering and duplicates significant, including repeated writes.
+function expectedDelta(plan, preview) {
+	var delta = plan.remove.map(name => ['remove', name]);
+	for (var [name, section] of Object.entries(plan.sections)) {
+		delta.push(['set', name, section.type]);
+		for (var [key, value] of Object.entries(section.values)) {
+			if (Array.isArray(value))
+				value.forEach(item => delta.push(['list-add', name, key, item]));
+			else {
+				// The immutable filename is allocated again during preparation.
+				if (preview && name === 'nb_guard' && key === 'path') value = null;
+				delta.push(['set', name, key, value]);
+			}
+		}
+	}
+	return JSON.stringify(delta);
+}
+
 function sleep(ms) { return new Promise(function(resolve) { window.setTimeout(resolve, ms); }); }
 
 async function verify(plan) {
 	var s = read(await status());
-	if (s.conflict || (plan.policy
+	if ((s.conflict && (plan.policy || s.conflict !== 'offload')) || (plan.policy
 		? !s.rules_active || !s.acl_verified || s.fragment !== plan.sections.nb_guard.values.path
 		: s.mode !== 'unmanaged' || s.rules_active !== false))
 		throw new Error(reasons.runtime);
@@ -80,25 +101,20 @@ async function verify(plan) {
 // when the browser disappears. Never confirm based on connectivity polling.
 async function install(args, shown) {
 	var staged = false, applied = false, delta, plan;
-	function ownChanges(list) {
-		return Array.isArray(list) && list.length && list.every(function(change) {
-			return plan.remove.indexOf(change[1]) >= 0 ||
-				Object.prototype.hasOwnProperty.call(plan.sections, change[1]);
-		});
-	}
 	async function discard() {
 		if (applied) await rollback();
 		var now = (await changes()).changes || {};
-		if (staged && ownChanges(now.firewall) && (!delta || JSON.stringify(now.firewall) === delta))
+		if (staged && JSON.stringify(now.firewall) === delta)
 			await revert('firewall');
 		if (plan && plan.policy) await release(plan.sections.nb_guard.values.path);
 	}
 	try {
 		if (Object.keys((await changes()).changes || {}).length) throw new Error(reasons.pending);
 		plan = read(await prepare.apply(null, args));
-		if (plan.unchanged || plan.previous !== shown.previous || plan.dnat !== shown.dnat || plan.includes !== shown.includes || diff(plan) !== diff(shown))
+		if (plan.unchanged || plan.previous !== shown.previous || plan.dnat !== shown.dnat || plan.includes !== shown.includes || expectedDelta(plan, true) !== expectedDelta(shown, true))
 			throw new Error(reasons.pending);
 		if (Object.keys((await changes()).changes || {}).length) throw new Error(reasons.pending);
+		delta = expectedDelta(plan);
 		for (var name of plan.remove) {
 			await remove('firewall', name);
 			staged = true;
@@ -109,8 +125,7 @@ async function install(args, shown) {
 			staged = true;
 		}
 		var pending = (await changes()).changes || {};
-		delta = JSON.stringify(pending.firewall);
-		if (!ownChanges(pending.firewall) || Object.keys(pending).length !== 1)
+		if (JSON.stringify(pending.firewall) !== delta || Object.keys(pending).length !== 1)
 			throw new Error(reasons.pending);
 		await apply(true, 90);
 		applied = true;
