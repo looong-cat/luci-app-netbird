@@ -214,6 +214,8 @@ function probe_state() {
     } else {
         // step 2: runtime-first（ubus 主 + pgrep 兜底）
         let ub = probe_running_via_ubus();
+        if (ub.conflict || (ub.running && ub.name != _paths.service_name(bin)))
+            return { status: 'unknown', bin_path: null, conflict: true };
         let running_flag = !!ub.running;
 
         if (!running_flag) {
@@ -256,7 +258,7 @@ function probe_state() {
         } else {
             // step 4: 非 running → /etc/init.d/netbird enabled 区分 disabled vs stopped
             // 注：/etc/init.d/netbird enabled 不接用户输入，命令字面安全；timeout 5s 防 hang。
-            let en_rc = system(_t('/etc/init.d/netbird enabled'));
+            let en_rc = system(_t('/etc/init.d/' + _paths.service_name(bin) + ' enabled'));
             if (en_rc != 0) {
                 st = {
                     status: 'service_disabled',

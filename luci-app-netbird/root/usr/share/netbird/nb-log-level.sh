@@ -13,9 +13,21 @@
 NB_LOG_LEVEL_APPLIED="/var/run/netbird-loglevel.applied"
 
 # 守护进程 PID 取自 procd 的服务表;取不到时为空(仍可下发,只是无法察觉重启)。
+_resolve_bin() {
+	NB_CANDIDATE="${1:-}" ucode -e '
+		let paths = loadfile("/usr/share/rpcd/ucode/lib/paths.uc")();
+		let bin = paths.resolve_netbird_bin(getenv("NB_CANDIDATE"));
+		if (!bin) exit(1);
+		print(bin);
+	'
+}
+
 _nb_daemon_pid() {
-	ubus call service list '{"name":"netbird"}' 2>/dev/null |
-		jsonfilter -e '@.netbird.instances.*.pid' 2>/dev/null | sed -n 1p
+	local name
+	for name in netbird netbird-managed; do
+		ubus call service list "{\"name\":\"$name\"}" 2>/dev/null |
+			jsonfilter -e "@['$name'].instances.*.pid" 2>/dev/null
+	done
 }
 
 # 状态文件在 tmpfs;写不进去(目录缺失等)只会导致下一轮再下发一次,不报错。
