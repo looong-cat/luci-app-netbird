@@ -4157,9 +4157,17 @@ let services = {
             args: { mode: '', local: '', tcp: '', echo: '', ports: '' },
             call: _safe(req => _management_plan(req, false)),
         },
+        arm_management: {
+            args: { path: '' },
+            call: _safe(req => ok({ armed: loadfile(_LIB + '/management-rollback.uc')().arm(
+                _fw_policy, req.args.ubus_rpc_session, req.args.path) })),
+        },
         release_management: {
             args: { path: '' },
-            call: _safe(req => ok({ removed: _fw_policy.release(req.args.path) })),
+            call: _safe(function(req) {
+                loadfile(_LIB + '/management-rollback.uc')().finish(req.args.ubus_rpc_session);
+                return ok({ removed: _fw_policy.release(req.args.path) });
+            }),
         },
         prepare_management: {
             args: { mode: '', local: '', tcp: '', echo: '', ports: '' },

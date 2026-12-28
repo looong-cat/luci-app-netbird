@@ -34,6 +34,7 @@
 					"setup_firewall_zone",
 					"setup_forwarding",
 					"prepare_management",
+					"arm_management",
 					"release_management",
 					"teardown_automation",
 					"update_binary",

@@ -358,6 +358,7 @@ start_service() {
 # Save&Apply 改 /etc/config/netbird → procd 调本函数。
 service_triggers() {
 	procd_add_reload_trigger "netbird"
+	procd_add_config_trigger "config.change" "firewall" /usr/bin/ucode /usr/share/netbird/firewall-rollback.uc
 }
 
 # reload_service —— 应用入口（被 reload / Save&Apply 触发调用）。

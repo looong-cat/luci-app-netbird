@@ -34,6 +34,10 @@ async function run(scenario) {
 			return {changes:{firewall}};
 		}
 		if (method === 'prepare_management') return {ok:true, data:plan};
+		if (method === 'arm_management') {
+			assert.deepEqual(args, [deleting ? '' : 'fixture.nft']);
+			return {ok:true, data:{armed:scenario !== 'unarmed'}};
+		}
 		if (method === 'add' || method === 'delete') {
 			if (interrupted && staged === 1) throw new Error('RPC failed');
 			staged++;
@@ -64,14 +68,16 @@ async function run(scenario) {
 		}
 	} else if (['pending','race','list','overwrite','same'].includes(scenario)) {
 		assert(!calls.includes('apply') && !calls.includes('revert'));
+	} else if (scenario === 'unarmed') {
+		assert(!calls.includes('apply') && calls.includes('revert'));
 	} else if (scenario === 'acl') {
 		assert(calls.includes('rollback'));
 	} else {
-		assert(calls.includes('apply'));
+		assert(calls.includes('apply') && calls.includes('arm_management'));
 		const action = scenario === 'exit' ? 'confirm' : scenario;
 		await modal[action === 'confirm' ? 3 : 1].click();
 		assert(calls.includes(action));
 	}
 }
-Promise.all(['pending','race','list','overwrite','same','acl','confirm','rollback','exit',
+Promise.all(['pending','race','list','overwrite','same','unarmed','acl','confirm','rollback','exit',
 	'add-error','delete-error','add-mixed','delete-mixed'].map(run)).then(() => console.log('Management UI OK'));

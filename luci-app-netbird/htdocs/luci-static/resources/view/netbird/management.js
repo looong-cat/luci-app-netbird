@@ -10,6 +10,7 @@ function method(object, method, params) {
 var fields = ['local', 'tcp', 'ports', 'echo'];
 var preview = method('luci.netbird', 'preview_management', ['mode'].concat(fields));
 var prepare = method('luci.netbird', 'prepare_management', ['mode'].concat(fields));
+var arm = method('luci.netbird', 'arm_management', ['path']);
 var release = method('luci.netbird', 'release_management', ['path']);
 var status = method('luci.netbird', 'get_automation_status');
 var changes = method('uci', 'changes');
@@ -110,7 +111,7 @@ async function install(args, shown) {
 				throw new Error(_('Other firewall changes detected. Pending changes were left intact. Review them before applying.'));
 			await revert('firewall');
 		}
-		if (plan && plan.policy) await release(plan.sections.nb_guard.values.path);
+		await release(plan.policy ? plan.sections.nb_guard.values.path : '');
 	}
 	try {
 		if (Object.keys((await changes()).changes || {}).length) throw new Error(reasons.pending);
@@ -127,6 +128,8 @@ async function install(args, shown) {
 			await add('firewall', s.type, key, s.values);
 			staged.sections[key] = s;
 		}
+		if (!read(await arm(plan.policy ? plan.sections.nb_guard.values.path : '')).armed)
+			throw new Error(reasons.pending);
 		var pending = (await changes()).changes || {};
 		if (JSON.stringify(pending.firewall) !== expectedDelta(plan) || Object.keys(pending).length !== 1)
 			throw new Error(reasons.pending);
@@ -147,7 +150,7 @@ async function install(args, shown) {
 				try {
 					await verify(plan);
 					await confirm();
-					if (plan.previous) await release(plan.previous);
+					await release(plan.previous || '');
 					location.reload();
 				} catch (e) { notify(e); }
 			})
